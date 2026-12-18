@@ -1,6 +1,8 @@
 package com.neuedu.cloudhospital.modules.prescription.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.neuedu.cloudhospital.modules.prescription.vo.ReviewEvidence;
+import com.neuedu.cloudhospital.modules.prescription.vo.ReviewEvidence.Revision;
 import com.neuedu.cloudhospital.modules.prescription.dto.Requests.*;
 import com.neuedu.cloudhospital.modules.prescription.entity.RxRows.Key;
 import com.neuedu.cloudhospital.modules.prescription.facade.RxQueries;
@@ -85,7 +87,9 @@ public class RxWorkflow {
                 && drug.unit().equals(item.unit()),422,"药品编号、名称、单位不符或重复");
             db.add(id,item);
         }
-        return queries.detail(id);
+        var saved=queries.detail(id);
+        append(saved.version()==1?"生成草稿":"医生修改",saved,evidenceFor(saved));
+        return saved;
     }
 
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
@@ -96,6 +100,35 @@ public class RxWorkflow {
             db.removeItems(id);
             return writeItems(id,req.items());
         });
+    }
+
+    private void append(String action,PrescriptionDTO rx,ReviewEvidence evidence) {
+        var snapshot=new Revision(action,rx,evidence);
+        db.append(rx.prescriptionId(),rx.version(),json.valueToTree(snapshot).toString());
+    }
+
+    private ReviewEvidence evidenceFor(PrescriptionDTO rx) {
+        var dx=diagnosis(rx.encounterId(),rx.diagnosisId());
+        var profile=access.profile(access.read(rx.encounterId()));
+        return review.explain(dx.diagnosisCode(),profile,rx.items());
+    }
+
+    @Transactional(readOnly=true)
+    public ReviewEvidence evidence(long id,int version) {
+        var rx=queries.detail(id);
+        require(rx.version()==version,409,"处方已变更，请刷新");
+        return evidenceFor(rx);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Revision> history(long id) {
+        queries.detail(id);
+        return db.revisions(id).stream().map(row->{
+            try { return json.readValue(row,Revision.class); }
+            catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+                throw new IllegalStateException("无法读取处方版本",ex);
+            }
+        }).toList();
     }
 
     public void verifyAccess(long id) { queries.detail(id); }
@@ -112,12 +145,15 @@ public class RxWorkflow {
         return once("confirmPrescription",key,List.of(id,req),PrescriptionDTO.class,()->access.locked(visit,()->{
             var rx=queries.detail(id);
             require(rx.status()==PrescriptionStatus.DRAFT && rx.version()==req.version(),409,"草稿已变化");
-            var safety=check(new Check(visit,rx.diagnosisId(),rx.items()));
+            var evidence=evidenceFor(rx);
+            var safety=evidence.result();
             require(safety.risk()==DrugRisk.PASS,422,"复核未通过："+String.join("；",safety.findings()));
             var time=LocalDateTime.now(ZoneId.of("Asia/Shanghai")).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
             require(db.confirm(id,req.version(),time)==1,409,"草稿已变更");
             db.audit(id,req.version(),"PASS",json.valueToTree(safety.findings()).toString());
-            return queries.detail(id);
+            var saved=queries.detail(id);
+            append("医生确认",saved,evidence);
+            return saved;
         }));
     }
 }

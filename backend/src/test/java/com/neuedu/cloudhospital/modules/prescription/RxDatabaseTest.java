@@ -139,6 +139,16 @@ class RxDatabaseTest {
         var v2=workflow.edit(draft.prescriptionId(),new Edit(1,List.of(line)));
         var saved=workflow.confirm(v2.prescriptionId(),new Confirm(2,true),"confirm");
         assertEquals(3,saved.version());
+        var history=workflow.history(saved.prescriptionId());
+        assertEquals(List.of(3,2,1),history.stream().map(v->v.prescription().version()).toList());
+        assertEquals(DrugRisk.BLOCK,history.get(2).evidence().risk());
+        assertEquals(2,history.get(2).prescription().items().size());
+        assertEquals(DrugRisk.PASS,history.get(0).evidence().risk());
+        assertEquals(1,history.get(0).prescription().items().size());
+        assertThrows(RxFailure.class,()->workflow.evidence(saved.prescriptionId(),1));
+        login(202);
+        assertThrows(RxFailure.class,()->workflow.history(saved.prescriptionId()));
+        login(201);
         assertNotNull(saved.confirmedAt());
         assertFalse(queries.hasDrafts(601L));
         assertEquals(List.of(saved),queries.listConfirmedPrescriptions(601L));
@@ -180,6 +190,74 @@ class RxDatabaseTest {
         when(profiles.getHealthProfile(101L)).thenReturn(new HealthProfileDTO(101L,null,List.of(),List.of("DEMO-A")));
         assertTrue(assistant.recommend(new Plan(601L,dx)).isEmpty());
     }
+    @Test void pathEvaluation() {
+        var graph=new SafetyReview(db);
+        var target=db.search("LAB-482").get(0);
+        var empty=List.<String>of();
+        record Example(List<String> history,DrugRisk expected) {}
+        var examples=List.of(new Example(List.of("溪桥片"),DrugRisk.BLOCK),
+            new Example(List.of("成分 M"),DrugRisk.BLOCK),new Example(List.of("成分 K"),DrugRisk.BLOCK),
+            new Example(List.of("云杉片"),DrugRisk.BLOCK),new Example(List.of("LAB-481"),DrugRisk.BLOCK),
+            new Example(List.of("青禾片"),DrugRisk.PASS),new Example(empty,DrugRisk.PASS),
+            new Example(List.of("未收录"),DrugRisk.UNKNOWN),new Example(null,DrugRisk.UNKNOWN));
+        int direct=0,viaGraph=0;
+        for(var sample:examples){
+            var labels=sample.history();
+            var profile=new HealthProfileDTO(101L,null,labels,empty);
+            var trace=graph.retrieve("LAB48",profile,target);
+            // Compare literal product/primary-ingredient matching to a multi-ingredient traversal.
+            var simple=labels==null?DrugRisk.UNKNOWN:
+                labels.stream().anyMatch(v->v.equals(target.name())||v.equals(target.drugCode())||v.equals(target.ingredient()))
+                    ?DrugRisk.BLOCK:DrugRisk.PASS;
+            if(simple==sample.expected()) direct++;
+            if(trace.risk()==sample.expected()) viaGraph++;
+            if(labels!=null && labels.contains("云杉片"))
+                assertEquals(List.of("溪桥片","成分 K","云杉片","过敏史"),trace.paths().get(0).nodes());
+            assertEquals(sample.expected(),trace.risk());
+        }
+        System.out.printf("RX evaluation: literal=%d/%d graph=%d/%d%n",direct,examples.size(),viaGraph,examples.size());
+    }
+
+    @Test void graphEvidenceReachesDraftPrompt() {
+        var line=item("DEMO-B");
+        String proposal;
+        try { proposal=json.writeValueAsString(List.of(line)); }
+        catch(Exception e) { throw new AssertionError(e); }
+        when(model.call(anyString())).thenReturn(proposal);
+        assistant.draft(new Plan(601L,dx),"grounded");
+        verify(model).call(argThat((String prompt)->prompt.contains("paths") && prompt.contains("模拟成分乙")
+                && prompt.contains("教学规则-v1") && !prompt.contains("patientId")));
+    }
+
+    @Test void openAiWireFormatCarriesEvidence() throws Exception {
+        var endpoint=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        var wire=new java.util.concurrent.atomic.AtomicReference<String>();
+        String content=json.writeValueAsString(List.of(item("DEMO-B")));
+        var answer=Map.of("id","case-48","object","chat.completion","created",1,"model","local",
+                "choices",List.of(Map.of("index",0,"finish_reason","stop",
+                "message",Map.of("role","assistant","content",content))));
+        byte[] encoded=json.writeValueAsBytes(answer);
+        endpoint.createContext("/v1/chat/completions", exchange->{
+            wire.set(new String(exchange.getRequestBody().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+            exchange.getResponseHeaders().set("Content-Type","application/json");
+            exchange.sendResponseHeaders(200,encoded.length);
+            try(var out=exchange.getResponseBody()){ out.write(encoded); }
+        });
+        endpoint.start();
+        try {
+            var api=org.springframework.ai.openai.api.OpenAiApi.builder()
+                    .baseUrl("http://127.0.0.1:"+endpoint.getAddress().getPort()).apiKey("local-test").build();
+            var chat=org.springframework.ai.openai.OpenAiChatModel.builder().openAiApi(api)
+                    .defaultOptions(org.springframework.ai.openai.OpenAiChatOptions.builder().model("local").build()).build();
+            when(model.call(anyString())).thenAnswer(call->chat.call(call.<String>getArgument(0)));
+            var draft=assistant.draft(new Plan(601L,dx),"local-http");
+            String sent=json.readTree(wire.get()).at("/messages/0/content").asText();
+            assertTrue(sent.contains("模拟成分乙") && sent.contains("paths") && sent.contains("教学规则-v1"));
+            assertFalse(sent.contains("patientId") || sent.contains("encounterId"));
+            assertEquals("模拟药物乙",draft.items().get(0).drugName());
+        } finally { endpoint.stop(0); }
+    }
+
     @Test void ruleCoverage() {
         var a=item("DEMO-A"); var c=item("DEMO-C");
         assertEquals(DrugRisk.WARNING,workflow.check(new Check(601,dx,List.of(c,a))).risk());

@@ -2,7 +2,8 @@ package com.neuedu.cloudhospital.modules.prescription.service;
 
 import com.neuedu.cloudhospital.modules.prescription.entity.RxRows.*;
 import com.neuedu.cloudhospital.modules.prescription.mapper.RxMapper;
-import com.neuedu.cloudhospital.modules.prescription.vo.SafetyResult;
+import com.neuedu.cloudhospital.modules.prescription.vo.*;
+import com.neuedu.cloudhospital.modules.prescription.vo.ReviewEvidence.Path;
 import com.neuedu.cloudhospital.shared.dto.*;
 import com.neuedu.cloudhospital.modules.prescription.enums.DrugRisk;
 import java.util.*;
@@ -16,72 +17,103 @@ public class SafetyReview {
     private final RxMapper db;
     public SafetyReview(RxMapper db) { this.db=db; }
 
-    // Only explicit, structured training labels are covered. Never infer "none" from missing data.
     public SafetyResult review(String diagnosis, HealthProfileDTO profile, List<PrescriptionItemDTO> lines) {
-        var drugs = new ArrayList<Drug>();
+        return explain(diagnosis,profile,lines).result();
+    }
+
+    public ReviewEvidence explain(String diagnosis, HealthProfileDTO profile, List<PrescriptionItemDTO> lines) {
+        var graph=new Query(profile);
         for (var line:lines) {
             Drug drug=db.drug(line.drugId());
-            if (drug==null || !drug.name().equals(line.drugName()) || !drug.unit().equals(line.unit()))
-                return new SafetyResult(UNKNOWN,List.of("药品库中无法核实条目 "+line.drugId()));
-            drugs.add(drug);
+            if (drug==null || !drug.name().equals(line.drugName()) || !drug.unit().equals(line.unit())) {
+                graph.add(UNKNOWN,"药品库不匹配","目录",String.valueOf(line.drugId()));
+            } else graph.visit(diagnosis,drug);
         }
-        return assess(diagnosis,profile,drugs);
+        if(lines.isEmpty()) graph.add(UNKNOWN,"处方为空","处方","明细");
+        return graph.result();
     }
 
-    public SafetyResult screen(String diagnosis,HealthProfileDTO profile,Drug drug) {
-        return assess(diagnosis,profile,List.of(drug));
+    public ReviewEvidence retrieve(String diagnosis,HealthProfileDTO profile,Drug drug) {
+        var query=new Query(profile);
+        query.visit(diagnosis,drug);
+        return query.result();
     }
 
-    private SafetyResult assess(String diagnosis,HealthProfileDTO profile,List<Drug> drugs) {
-        var issues = new Findings();
-        var known = new ArrayList<Drug>();
-        var allergies = profile.allergies();
-        var current = profile.currentMedications();
-        if (allergies == null) issues.add(UNKNOWN,"缺少过敏史");
-        if (current == null) issues.add(UNKNOWN,"缺少当前用药记录");
-        if (drugs.isEmpty()) issues.add(UNKNOWN,"处方为空");
-        for (Drug drug:drugs) {
-            var rule=db.indication(diagnosis,drug.id());
-            issues.rule(rule,drug.name()+" → "+diagnosis);
-            if (allergies!=null) for (String allergy:allergies) {
-                if (matches(drug,allergy))
-                    issues.add(BLOCK,drug.name()+" → "+drug.ingredient()+"，命中过敏记录 "+allergy+"（"+drug.sourceVersion()+"）");
-                else if (allergy==null || allergy.isBlank() || !db.knownAllergen(allergy))
-                    issues.add(UNKNOWN,"过敏记录未被教学库覆盖");
+    // Per-request traversal. Clinical context is never added to the shared knowledge tables.
+    private final class Query {
+        final List<Path> paths=new ArrayList<>();
+        final Map<Long,List<Ingredient>> ingredients=new HashMap<>();
+        final Map<String,List<String>> allergens=new LinkedHashMap<>();
+        final List<Drug> existing=new ArrayList<>(), proposed=new ArrayList<>();
+
+        Query(HealthProfileDTO profile) {
+            if(profile.allergies()==null) add(UNKNOWN,"缺少过敏史","健康资料","过敏史");
+            else for(String label:profile.allergies()) {
+                if(label==null || label.isBlank()) {
+                    add(UNKNOWN,"空白过敏记录","健康资料","过敏史");
+                    continue;
+                }
+                var products=db.allergyProducts(label);
+                if(products.size()==1) {
+                    var drug=products.get(0);
+                    for(var edge:edges(drug))
+                        allergens.put(edge.substance(),List.of(drug.name(),edge.source()));
+                } else if(products.isEmpty() && db.knownIngredient(label)) {
+                    allergens.put(label,List.of(label,"健康资料"));
+                } else add(UNKNOWN,"无法唯一关联过敏记录","健康资料","过敏史",label);
             }
-            for (Drug other:known) checkPair(issues,drug,other);
-            if (current!=null) for (String value:current) {
-                var matches=value==null ? List.<Drug>of() : db.exact(value);
-                if (matches.size()!=1) issues.add(UNKNOWN,"当前用药未唯一匹配教学库");
-                else checkPair(issues,drug,matches.get(0));
+            if(profile.currentMedications()==null) add(UNKNOWN,"缺少当前用药记录","健康资料","当前用药");
+            else for(String value:profile.currentMedications()) {
+                var hits=value==null?List.<Drug>of():db.exact(value);
+                if(hits.size()==1) existing.add(hits.get(0));
+                else add(UNKNOWN,"用药记录未唯一匹配","健康资料","当前用药");
             }
-            known.add(drug);
         }
-        return issues.result();
-    }
 
-    private boolean matches(Drug d,String s) {
-        return d.name().equals(s)||d.ingredient().equals(s)||d.drugCode().equals(s);
-    }
-
-    private void checkPair(Findings issues, Drug a, Drug b) {
-        if (a.id()==b.id()) { issues.add(BLOCK,"重复用药："+a.name()); return; }
-        var rule=db.pair(Math.min(a.id(),b.id()),Math.max(a.id(),b.id()));
-        issues.rule(rule,a.name()+" ↔ "+b.name());
-    }
-
-    private static final class Findings {
-        final List<DrugRisk> priority=List.of(PASS,WARNING,UNKNOWN,BLOCK);
-        final Set<String> notes=new LinkedHashSet<>();
-        DrugRisk risk=PASS;
-        void rule(Rule rule,String label) {
-            if (rule==null) add(UNKNOWN,label+"：缺少规则");
-            else if (rule.risk()!=PASS) add(rule.risk(),label+"："+rule.reason());
+        List<Ingredient> edges(Drug drug) {
+            return ingredients.computeIfAbsent(drug.id(),db::ingredients);
         }
-        void add(DrugRisk value,String text) {
-            if (priority.indexOf(value)>priority.indexOf(risk)) risk=value;
-            notes.add(text);
+
+        void visit(String dx,Drug drug) {
+            var indication=db.indication(dx,drug.id());
+            add(indication==null?UNKNOWN:indication.risk(),indication==null?"未覆盖该诊断":indication.reason(),
+                drug.sourceVersion(),dx,drug.name());
+            for(var edge:edges(drug)) {
+                var from=allergens.get(edge.substance());
+                if(from==null) {
+                    add(PASS,"成分关系",edge.source(),drug.name(),edge.substance());
+                } else if(from.get(0).equals(edge.substance())) {
+                    add(BLOCK,"命中过敏成分",edge.source(),drug.name(),edge.substance(),"过敏史");
+                } else {
+                    // A shared ingredient is a review signal, not a conclusion about causality.
+                    add(BLOCK,"与过敏记录中的药品含有相同成分，需核对",
+                        (edge.source().equals(from.get(1)) ? edge.source() : edge.source()+" / "+from.get(1)),drug.name(),edge.substance(),from.get(0),"过敏史");
+                }
+            }
+            for(var other:existing) pair(drug,other,"当前用药");
+            for(var other:proposed) pair(drug,other,"同方药品");
+            proposed.add(drug);
         }
-        SafetyResult result() { return new SafetyResult(risk,List.copyOf(notes)); }
+
+        void pair(Drug a,Drug b,String kind) {
+            if(a.id()==b.id()) {
+                add(BLOCK,"重复用药",a.sourceVersion(),a.name(),kind,b.name());
+                return;
+            }
+            long first=Math.min(a.id(),b.id()), second=Math.max(a.id(),b.id());
+            var rule=db.pair(first,second);
+            add(rule==null?UNKNOWN:rule.risk(),rule==null?"缺少组合规则":rule.reason(),
+                "rx_interaction #"+first+"/"+second,a.name(),kind,b.name());
+        }
+
+        void add(DrugRisk risk,String reason,String source,String... nodes) {
+            paths.add(new Path(risk,List.of(nodes),reason,source));
+        }
+
+        ReviewEvidence result() {
+            var priority=List.of(PASS,WARNING,UNKNOWN,BLOCK);
+            paths.sort(Comparator.comparingInt(p->-priority.indexOf(p.risk())));
+            return new ReviewEvidence(paths.isEmpty()?UNKNOWN:paths.get(0).risk(),List.copyOf(paths));
+        }
     }
 }

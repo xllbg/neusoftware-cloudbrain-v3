@@ -4,6 +4,7 @@ import {isAxiosError} from 'axios'
 import type {ClinicalInfoDTO, DiagnosisDTO, EncounterDTO, HealthProfileDTO, PatientDTO,
   PrescriptionDTO, PrescriptionItemDTO, DrugDTO} from '../../../types/shared'
 import {rx,type Check,type Match,type Suggestion} from '../api/rx'
+import EvidencePanel from './EvidencePanel.vue'
 import '../workspace.css'
 
 const {id}=defineProps<{id:string}>()
@@ -193,7 +194,9 @@ function save(){
         </section>
         <section class="card rx-panel">
           <div class="rx-body">
-          <h2>处方明细 <small v-if="order">第 {{order.version}} 版 · {{order.status==='DRAFT'?'草稿':'已确认'}}</small></h2>
+          <h2 class="detail-title">处方明细 <small v-if="order">第 {{order.version}} 版 · {{order.status==='DRAFT'?'草稿':'已确认'}}</small>
+            <EvidencePanel v-if="order" :key="order.prescriptionId+'-'+order.version" :order="order" :dirty="dirty"/>
+          </h2>
           <div class="actions toolbar">
             <button v-for="o in orders" :key="o.prescriptionId" :class="{selected:o.prescriptionId===order?.prescriptionId}" @click="(!dirty||!order||windowConfirm())&&choose(o)">处方 {{o.prescriptionId}}</button>
             <div class="tools" v-if="active&&dxId">

@@ -97,6 +97,16 @@ public class PrescriptionController {
         return ok(assistant.save(id,body,key));
     }
 
+    @GetMapping("/{id}/evidence")
+    ApiResponse<?> evidence(@PathVariable @Positive long id,@RequestParam @Positive int version) {
+        return ok(workflow.evidence(id,version));
+    }
+
+    @GetMapping("/{id}/revisions")
+    ApiResponse<?> revisions(@PathVariable @Positive long id) {
+        return ok(workflow.history(id));
+    }
+
     @GetMapping
     ApiResponse<?> list(@RequestParam @Positive long encounterId,@RequestParam(required=false) PrescriptionStatus status,
             @RequestParam(defaultValue="1") @Positive int pageNum,

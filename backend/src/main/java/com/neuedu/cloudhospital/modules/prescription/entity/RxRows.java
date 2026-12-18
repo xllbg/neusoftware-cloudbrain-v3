@@ -11,6 +11,7 @@ public final class RxRows {
                        String ingredient, String sourceVersion) {
         public DrugDTO dto() { return new DrugDTO(id, drugCode, name, specification, unit); }
     }
+    public record Ingredient(String substance,String source) {}
     public record Rule(DrugRisk risk, String reason) {}
     public record Header(Long id, Long encounterId, Long doctorId, Long diagnosisId,
                          PrescriptionStatus status, int version, LocalDateTime confirmedAt) {}

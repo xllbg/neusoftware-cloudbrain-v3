@@ -10,6 +10,7 @@ body:has(.rx48){margin:0}
 .rx48 header .cross{display:grid;place-items:center;font:700 28px Arial;color:white;background:linear-gradient(135deg,#388cff,#1055d1);border-radius:10px;width:37px;height:37px}
 .rx48 fieldset{border:none;min-width:0;margin:0;padding:0 0 40px}
 .rx48 h1{font-size:17px;color:#1769df;margin:0}
+.rx48 .detail-title{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .rx48 h2{font-size:17px;border-bottom:1px solid #e1e8f1;padding:0 0 14px;margin:0 0 16px}
 .rx48 small{font-size:13px;font-weight:400;color:#60758d;margin-left:12px}
 .rx48 .card{background:white;border-radius:13px;border:1px solid #dce5f1;padding:22px;min-width:0}

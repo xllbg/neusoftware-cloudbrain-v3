@@ -14,10 +14,22 @@ public interface RxMapper {
     @Select(DRUG + "and (drug_code=#{q} or locate(#{q},name)>0) order by id limit 50")
     List<Drug> search(String q);
     @Select("""
-        select exists(select 1 from rx_drug where enabled and
-          (binary ingredient=#{label} or binary name=#{label} or binary drug_code=#{label}))
+        select ingredient,source_version from rx_drug where id=#{id} and enabled
+        union all
+        select ingredient,source_version from rx_ingredient_edge where drug_id=#{id}
         """)
-    boolean knownAllergen(String label);
+    List<Ingredient> ingredients(long id);
+    @Select(DRUG+"and (binary drug_code=#{label} or binary name=#{label}) order by id")
+    List<Drug> allergyProducts(String label);
+    @Select("""
+        select exists(select 1 from rx_drug d where d.enabled and (binary d.ingredient=#{label}
+          or exists(select 1 from rx_ingredient_edge e where e.drug_id=d.id and binary e.ingredient=#{label})))
+        """)
+    boolean knownIngredient(String label);
+    @Insert("insert into rx_revision(prescription_id,version,snapshot) values(#{id},#{version},#{snapshot})")
+    void append(@Param("id") long id,@Param("version") int version,@Param("snapshot") String snapshot);
+    @Select("select snapshot from rx_revision where prescription_id=#{id} order by version desc")
+    List<String> revisions(long id);
     @Select(DRUG + "and id=#{id}") Drug drug(long id);
     @Select(DRUG + "and (drug_code=#{value} or name=#{value}) limit 2") List<Drug> exact(String value);
     @Select(DRUG + "and id in (select drug_id from rx_indication where diagnosis_code=#{code} and allowed) order by id")

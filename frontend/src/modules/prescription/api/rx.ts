@@ -23,7 +23,11 @@ async function list<T>(url:string, encounterId:string){
     if(!data.records.length || records.length>=data.total) return records
   }
 }
+export type Trace = {risk:Check['risk']; paths:{risk:Check['risk']; nodes:string[]; reason:string; source:string}[]}
+export type Revision = {action:string; prescription:PrescriptionDTO; evidence:Trace}
 export const rx={
+  evidence:(id:string,version:number)=>call<Trace>(base+'/'+id+'/evidence?version='+version),
+  history:(id:string)=>call<Revision[]>(base+'/'+id+'/revisions'),
   encounter:(id:string)=>call<EncounterDTO>('/encounters/'+id),
   patient:(id:string)=>call<PatientDTO>('/patients/'+id),
   profile:(id:string)=>call<HealthProfileDTO>('/records/health-profiles/'+id),
