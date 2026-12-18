@@ -3,7 +3,7 @@ body:has(.rx48){margin:0}
 .rx48 *{box-sizing:border-box}
 .rx48 header{background:white;border-bottom:1px solid #e1e8f1}
 .rx48 header>div,.rx48 main{max-width:1680px;padding:0 1.7%;margin:auto}
-.rx48 header>div,.rx48 .actions,.rx48 .summary,.rx48 .drug{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.rx48 header>div,.rx48 .actions,.rx48 .summary{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .rx48 header>div{min-height:54px}
 .rx48 header strong{font-size:19px;padding-right:18px;border-right:1px solid #dce5f1}
 .rx48 header b{color:#1769df}
@@ -11,7 +11,6 @@ body:has(.rx48){margin:0}
 .rx48 fieldset{border:none;min-width:0;margin:0;padding:0 0 40px}
 .rx48 h1{font-size:17px;color:#1769df;margin:0}
 .rx48 h2{font-size:17px;border-bottom:1px solid #e1e8f1;padding:0 0 14px;margin:0 0 16px}
-.rx48 button+h2{margin-top:25px}
 .rx48 small{font-size:13px;font-weight:400;color:#60758d;margin-left:12px}
 .rx48 .card{background:white;border-radius:13px;border:1px solid #dce5f1;padding:22px;min-width:0}
 .rx48 .summary{margin-bottom:16px;gap:clamp(14px,4vw,65px)}
@@ -28,21 +27,15 @@ body:has(.rx48){margin:0}
 .rx48 button:disabled{opacity:.5;cursor:default}
 .rx48 .primary{color:white;background:#1467ea;border-color:#1467ea}
 .rx48 button.selected,.rx48 button:not(.primary):enabled:hover,.rx48 .hint{background:#edf5ff;border-color:#90bdfa}
-.rx48 .wide,.rx48 .choice{width:100%}
 .rx48 .choice{text-align:left;margin:4px 0}
 .rx48 .actions{margin:12px 0;gap:9px}
 .rx48 .actions input{flex:1}
-.rx48 .end{justify-content:flex-end;margin-bottom:0}
 .rx48 .inputs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 .rx48 .inputs{grid-template-columns:repeat(auto-fit,minmax(94px,1fr))}
-.rx48 .drug{overflow-wrap:anywhere}
-.rx48 article>button{border:none;font-size:13px;color:#b94130}
-.rx48 article{border-bottom:1px solid #e1e8f1;padding:12px 0}
 .rx48 .notice,.rx48 .hint{margin:15px 0;padding:13px 16px;border-radius:9px;font-size:14px}
 .rx48 .notice{background:#fff3df;color:#955009}
 .rx48 .pass{background:#e5faf2;color:#087858}
 
-.rx48 article{display:grid;grid-template-columns:1fr auto;align-items:center}
 .rx48 .inputs{grid-column:1/-1}
 .rx48 .summary b,.rx48 .choice,.rx48 .notice{overflow-wrap:anywhere}
 @media(min-width:851px){
@@ -56,7 +49,6 @@ body:has(.rx48){margin:0}
   .rx48 .summary b{display:inline;margin-left:6px}
 
   .rx48 h2{font-size:16px;margin:0 0 10px;padding-bottom:8px}
-  .rx48 button+h2{margin-top:14px}
   .rx48 p{margin:7px 0 10px}
   .rx48 input,.rx48 textarea,.rx48 button{padding:6px 10px;line-height:1.45}
   .rx48 textarea{resize:vertical;min-height:46px}
@@ -65,8 +57,6 @@ body:has(.rx48){margin:0}
 
   .rx48 .actions{margin:8px 0;gap:8px}
   .rx48 .toolbar button{padding:5px 12px}
-  .rx48 .toolbar button:not([class]){margin-left:auto}
-  .rx48 article{padding:8px 0}
   .rx48 .inputs{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:3px}
   .rx48 .inputs label{margin:0;font-size:13px;color:#516780}
   .rx48 .inputs input{font-size:14px;padding-inline:7px;color:#172b47}
@@ -74,34 +64,70 @@ body:has(.rx48){margin:0}
   .rx48 .rx-body{padding:14px 18px;overflow:auto;min-height:0;flex:0 1 auto}
   .rx48 footer{padding:10px 18px;border-top:1px solid #e1e8f1;background:#fcfdff}
   .rx48 .notice,.rx48 .hint{margin:0 0 8px;padding:8px 12px;max-height:14vh;overflow:auto}
-  .rx48 .end{margin:0}
 }
 @media(min-width:851px) and (max-height:700px){
   .rx48 .columns>.card:first-child{padding-block:10px}
   .rx48 .card>label{margin-bottom:6px}
 
-  .rx48 button+h2{margin-top:9px}
   .rx48 h2{margin-bottom:6px}
 }
 @media(max-width:850px){.rx48 .columns{grid-template-columns:100%}.rx48 header span{display:none}.rx48 .card{padding:15px}}
 
-.rx48 .summary .allergy b{color:#945514}
-.rx48 .assist{display:block;margin:0 0 11px auto;padding:4px 13px;font-size:13px}
 .rx48 .dx-entry{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .rx48 .dx-entry span,.rx48 .spec{color:#5a708d;font-size:13px}
-.rx48 .dx-entry em{padding:1px 7px;font-size:12px;background:#dbeaff;color:#185eb8}
 .rx48 .add-tools{border:1px solid #dce7f6;border-radius:8px;padding:9px 12px;background:#f4f8ff;margin:12px 0 6px}
 .rx48 .add-tools form{margin:0}
 .rx48 .add-tools input{background:white}
 .rx48 .add-tools strong{font-size:13px}
-.rx48 .drug{gap:9px}
-.rx48 .index{border-radius:6px;background:#eaf2ff;color:#2165c6;min-width:24px;text-align:center;font-weight:600}
-.rx48 article{padding:10px 0 14px}
 .rx48 .inputs{margin-top:6px;gap:12px}
 .rx48 .inputs label{font-size:13px}
 @media(min-width:851px) and (max-height:700px){
   .rx48 .add-tools{padding:5px 9px;margin:6px 0 2px}
-  .rx48 .assist{margin-bottom:7px}
-  .rx48 article{padding:5px 0 8px}
   .rx48 .inputs{margin-top:2px}
+}
+.rx48 .summary .allergy b{display:inline-block;background:#fff2dc;color:#944909;border-radius:5px;padding:1px 8px}
+.rx48 .choice{width:100%}
+.rx48 .assist,.rx48 .approve{display:block;margin:0 auto;width:min(210px,100%);padding:6px 16px}
+.rx48 .assist{border-radius:20px;background:#f4f8ff;border-color:#bfd7ff;margin-bottom:12px}
+.rx48 .confirmed-heading{margin-top:18px}
+.rx48 .choice.dx-entry{border:0;padding:6px 0;color:#172b47;background:transparent;margin:0;gap:9px}
+.rx48 .dx-entry em{background:transparent;font-size:13px;color:#1769df;padding:0}
+.rx48 .dx-entry em:before{content:'●';margin-right:6px;font-size:10px}
+.rx48 .tools{display:flex;gap:8px;margin-left:auto}
+.rx48 .sheet{overflow:auto}
+.rx48 table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:530px;text-align:left}
+.rx48 th,.rx48 td{padding:13px 8px;overflow-wrap:anywhere}
+.rx48 th{background:#f2f6fb;color:#546881;font-size:13px;font-weight:500;padding-block:9px}
+.rx48 tr{border-bottom:1px solid #e4ebf5}
+.rx48 th:first-child,.rx48 td:first-child{width:49px;text-align:center;color:#60758d}
+.rx48 th:nth-child(2){width:25%}
+.rx48 th:nth-child(4){width:13%}
+.rx48 th:nth-child(5),.rx48 td:nth-child(5){width:104px;text-align:center;padding-inline:2px}
+.rx48 .spec{display:block;margin-top:2px}
+.rx48 td button{padding:6px;border:0;background:transparent;font-size:13px}
+.rx48 td .remove{color:#b53b34}
+.rx48 .editor{background:#f7faff}
+.rx48 .editor .inputs{margin:0;gap:8px}
+.rx48 .editor label{text-align:left;margin:0}
+.rx48 .totals,.rx48 .pending{display:flex;align-items:center;gap:14px;padding:12px 8px;color:#526680;flex-wrap:wrap}
+.rx48 .totals b{margin-left:auto;color:#213958;font-weight:500}
+.rx48 .totals strong{color:#1769df;font-size:16px}
+.rx48 .rx-body{padding-bottom:0}
+.rx48 footer{padding:14px 18px 17px}
+.rx48 .pending{padding:4px 0 12px}
+.rx48 .pending b{color:#172b47}
+.rx48 .pending span{font-size:13px;background:#edf2f9;color:#526680;padding:2px 9px;border-radius:5px}
+.rx48 .actions.end{justify-content:center;gap:12px;margin:4px auto 0}
+.rx48 .end button{min-width:140px}
+@media(min-width:851px) and (max-height:700px){
+  .rx48 .confirmed-heading{margin-top:11px}
+  .rx48 .assist,.rx48 .approve{padding-block:4px}
+  .rx48 .assist{margin-bottom:8px}
+  .rx48 .totals,.rx48 td{padding-block:7px}
+  .rx48 footer{padding-block:10px}
+}
+@media(max-width:850px){
+  .rx48 .rx-panel footer{padding:8px 0}
+  .rx48 .end button{min-width:0;flex:1}
+  .rx48 .tools{margin-left:0}
 }

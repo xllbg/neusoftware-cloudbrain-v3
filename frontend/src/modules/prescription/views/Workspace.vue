@@ -30,6 +30,17 @@ async function lookupSpecification(item:PrescriptionItemDTO){
     if(match)specifications[item.drugId]=match.specification
   } catch { /* Catalog data is optional for viewing historical prescriptions. */ }
 }
+const expanded=ref<string>()
+const quantityPattern=/^\d{1,9}(\.\d{1,3})?$/
+const validQuantity=(value:string)=>quantityPattern.test(value)&&Number(value)>0
+const totals=computed(()=>{
+  const groups=new Map<string,number>()
+  for(const {unit,quantity} of lines.value){
+    if(!validQuantity(quantity))return '总量待填写'
+    groups.set(unit,(groups.get(unit)??0)+Math.round(Number(quantity)*1000))
+  }
+  return [...groups].map(([unit,total])=>total/1000+' '+unit).join(' · ')
+})
 const keyword=ref(''), results=ref<DrugDTO[]>([]), error=ref(''), busy=ref(false)
 const active=computed(()=>visit.value?.status==='IN_PROGRESS')
 const editing=computed(()=>active.value && order.value?.status==='DRAFT')
@@ -58,6 +69,7 @@ async function run(action:()=>Promise<void>) {
 function choose(o?:PrescriptionDTO){
   if(o && o.encounterId!==id) throw Error('处方与就诊不匹配')
   candidates.value=[]
+  expanded.value=undefined
   order.value=o
   lines.value=o?.items.map(i=>({...i}))??[]
   check.value=undefined
@@ -111,8 +123,10 @@ function approve(){
 const plan=()=>({encounterId:id,diagnosisId:dxId.value})
 function add(d:DrugDTO) {
   if(lines.value.some(i=>i.drugId===d.drugId))return
+  expanded.value=d.drugId
+  keyword.value=""
   specifications[d.drugId]=d.specification
-  lines.value.push({drugId:d.drugId,drugName:d.name,unit:d.unit,dosage:'',frequency:'',route:'',duration:'',quantity:''})
+  lines.value.unshift({drugId:d.drugId,drugName:d.name,unit:d.unit,dosage:'',frequency:'',route:'',duration:'',quantity:''})
   check.value=undefined
   results.value=[]
 }
@@ -121,8 +135,11 @@ function review(){
     const current=order.value!
     check.value=undefined
     if(!lines.value.length)throw Error('请至少保留一个药品条目')
-    if(lines.value.some(i=>fields.some(f=>!i[f].trim())||!/^\d{1,9}(\.\d{1,3})?$/.test(i.quantity)||Number(i.quantity)<=0))
+    const invalid=lines.value.find(i=>fields.some(f=>!i[f].trim())||!validQuantity(i.quantity))
+    if(invalid){
+      expanded.value=invalid.drugId
       throw Error('请补齐用药信息，总量必须为正数且最多三位小数')
+    }
     if(dirty.value) replace(await rx.edit(current.prescriptionId,current.version,lines.value))
     check.value=await rx.check({...plan(),items:lines.value})
   })
@@ -165,9 +182,9 @@ function save(){
               <label>诊断编码<input v-model.trim="diagnosis.diagnosisCode"></label>
               <label>诊断名称<input v-model.trim="diagnosis.diagnosisName"></label>
             </div>
-            <button class="primary wide" :disabled="!diagnosis.diagnosisCode||!diagnosis.diagnosisName" @click="approve">确认诊断</button>
+            <button class="primary approve" :disabled="!diagnosis.diagnosisCode||!diagnosis.diagnosisName" @click="approve">确认诊断</button>
           </template>
-          <h2>已确认诊断</h2>
+          <h2 class="confirmed-heading">已确认诊断</h2>
           <p v-if="!dxList.length">暂无诊断</p>
           <button v-for="d in uniqueDiagnoses" :key="dxKey(d)" class="choice dx-entry" :class="{selected:d.diagnosisId===dxId}" @click="d.diagnosisId!==dxId&&selectDx(d.diagnosisId)">
             <strong>{{d.diagnosisName}}</strong><span>{{d.diagnosisCode}}</span>
@@ -179,15 +196,15 @@ function save(){
           <h2>处方明细 <small v-if="order">第 {{order.version}} 版 · {{order.status==='DRAFT'?'草稿':'已确认'}}</small></h2>
           <div class="actions toolbar">
             <button v-for="o in orders" :key="o.prescriptionId" :class="{selected:o.prescriptionId===order?.prescriptionId}" @click="(!dirty||!order||windowConfirm())&&choose(o)">处方 {{o.prescriptionId}}</button>
-            <template v-if="active&&dxId">
+            <div class="tools" v-if="active&&dxId">
             <button @click="run(async()=>{candidates=await rx.recommend(plan());if(!candidates.length) empty('当前没有通过初筛的候选药品')})">匹配药品</button>
             <button v-if="!editing" class="primary" @click="run(async()=>replace(await once(['draft',plan()],k=>rx.draft(plan(),k))))">生成处方草稿</button>
-            </template>
+            </div>
           </div>
           <div v-if="editing" class="add-tools">
               <form class="actions" @submit.prevent="run(async()=>{results=await rx.drugs(keyword);if(!results.length) empty('未找到匹配的药品')})">
                 <strong>添加药品</strong>
-                <input aria-label="药品名称或编码" v-model.trim="keyword" placeholder="药品名称或编码" required>
+                <input aria-label="药品名称或编码" v-model.trim="keyword" @input="results=[]" placeholder="药品名称或编码" required>
                 <button>搜索药品</button>
               </form>
               <button class="choice" v-for="d in results" :disabled="lines.some(i=>i.drugId===d.drugId)" :key="d.drugId" @click="add(d)">＋ {{d.name}} · {{d.specification}}</button>
@@ -195,20 +212,42 @@ function save(){
           <div v-for="c in candidates" :key="c.drug.drugId" class="hint">{{c.drug.name}} · {{c.reason}}</div>
           <p v-if="!order">{{dxId?'尚未生成处方':'等待医生确认诊断'}}</p>
           <template v-if="order">
-            <article v-for="(line,i) in lines" :key="line.drugId">
-              <div class="drug"><span class="index">{{i+1}}</span><strong>{{line.drugName}}</strong>
-                <span v-if="specifications[line.drugId]" class="spec">{{specifications[line.drugId]}}</span></div><button v-if="editing" @click="lines.splice(i,1);check=undefined">移除</button>
-              <div class="inputs">
-                <label v-for="f in fields" :key="f">{{names[f]}}{{f==='quantity'?'（'+line.unit+'）':''}}
-                  <input v-model="line[f]" :readonly="!editing" @input="check=undefined">
-                </label>
-              </div>
-            </article>
+            <div class="sheet">
+              <table aria-label="处方药品">
+                <thead>
+                  <tr><th>序号</th><th>药品与规格</th><th>用法用量</th><th>总量</th><th v-if="editing">操作</th></tr>
+                </thead>
+                <tbody v-for="(line,i) in lines" :key="line.drugId">
+                  <tr>
+                    <td>{{i+1}}</td>
+                    <td><strong>{{line.drugName}}</strong><span class="spec">{{specifications[line.drugId]}}</span></td>
+                    <td>{{[line.route,line.dosage,line.frequency,line.duration].filter(Boolean).join(' · ')||'待填写'}}</td>
+                    <td>{{validQuantity(line.quantity)?Number(line.quantity)+' '+line.unit:'待填写'}}</td>
+                    <td v-if="editing">
+                      <button :aria-expanded="expanded===line.drugId" @click="expanded=expanded===line.drugId?undefined:line.drugId">{{expanded===line.drugId?'收起':'编辑'}}</button>
+                      <button class="remove" @click="lines.splice(i,1);check=undefined">移除</button>
+                    </td>
+                  </tr>
+                  <tr v-if="editing&&expanded===line.drugId">
+                    <td colspan="5" class="editor">
+                      <div class="inputs">
+                        <label v-for="f in fields" :key="f">{{names[f]}}{{f==='quantity'?'（'+line.unit+'）':''}}
+                          <input v-model.trim="line[f]" @input="check=undefined">
+                        </label>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <p v-if="!lines.length">暂无药品</p>
+            </div>
+            <div class="totals"><span>合计 <strong>{{lines.length}}</strong> 种药品</span><b>{{totals}}</b></div>
             <p v-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
           </template>
           </div>
           <footer v-if="editing">
-              <div v-if="check" class="notice" :class="{pass:check.risk==='PASS'}" role="status">
+              <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':'待检查'}}</span></div>
+              <div v-else class="notice" :class="{pass:check.risk==='PASS'}" role="status">
                 <strong>{{labels[check.risk]}}</strong><div v-for="note in check.findings" :key="note">{{note}}</div>
               </div>
               <div class="actions end">
