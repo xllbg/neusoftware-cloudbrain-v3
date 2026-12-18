@@ -110,9 +110,8 @@ function save(){
 
 <template>
 <div class="rx48">
-  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><span>门诊接诊</span><b>处方审核</b></div></header>
+  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><h1>处方助手</h1><small>就诊编号 {{id}}</small></div></header>
   <main>
-    <h1>处方助手 <small>就诊编号 {{id}}</small></h1>
     <div v-if="error" role="alert" class="notice">{{error}} <button v-if="!visit" @click="load">重试</button></div>
     <div v-if="!visit && busy" class="card">正在读取就诊资料…</div>
     <fieldset v-if="visit" :disabled="busy">
@@ -145,20 +144,21 @@ function save(){
           <p v-if="!dxList.length">暂无诊断</p>
           <button v-for="d in dxList" :key="d.diagnosisId" class="choice" :class="{selected:d.diagnosisId===dxId}" @click="selectDx(d.diagnosisId)">{{d.diagnosisCode}}　{{d.diagnosisName}}</button>
         </section>
-        <section class="card">
+        <section class="card rx-panel">
+          <div class="rx-body">
           <h2>处方明细 <small v-if="order">第 {{order.version}} 版 · {{order.status==='DRAFT'?'草稿':'已确认'}}</small></h2>
-          <div class="actions">
+          <div class="actions toolbar">
             <button v-for="o in orders" :key="o.prescriptionId" :class="{selected:o.prescriptionId===order?.prescriptionId}" @click="(!dirty||!order||windowConfirm())&&choose(o)">处方 {{o.prescriptionId}}</button>
-          </div>
-          <div class="actions" v-if="active&&dxId">
+            <template v-if="active&&dxId">
             <button @click="run(async()=>{candidates=await rx.recommend(plan());if(!candidates.length) empty('当前没有通过初筛的候选药品')})">匹配药品</button>
             <button v-if="!editing" class="primary" @click="run(async()=>replace(await once(['draft',plan()],k=>rx.draft(plan(),k))))">生成处方草稿</button>
+            </template>
           </div>
           <div v-for="c in candidates" :key="c.drug.drugId" class="hint">{{c.drug.name}} · {{c.reason}}</div>
           <p v-if="!order">{{dxId?'尚未生成处方':'等待医生确认诊断'}}</p>
           <template v-if="order">
             <article v-for="(line,i) in lines" :key="line.drugId">
-              <div class="drug"><strong>{{i+1}}　{{line.drugName}}</strong><button v-if="editing" @click="lines.splice(i,1);check=undefined">移除</button></div>
+              <div class="drug"><strong>{{i+1}}　{{line.drugName}}</strong></div><button v-if="editing" @click="lines.splice(i,1);check=undefined">移除</button>
               <div class="inputs">
                 <label v-for="f in fields" :key="f">{{names[f]}}{{f==='quantity'?'（'+line.unit+'）':''}}
                   <input v-model="line[f]" :readonly="!editing" @input="check=undefined">
@@ -171,6 +171,11 @@ function save(){
                 <button>搜索药品</button>
               </form>
               <button class="choice" v-for="d in results" :key="d.drugId" @click="add(d)">＋ {{d.name}} · {{d.specification}}</button>
+            </template>
+            <p v-else-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
+          </template>
+          </div>
+          <footer v-if="editing">
               <div v-if="check" class="notice" :class="{pass:check.risk==='PASS'}" role="status">
                 <strong>{{labels[check.risk]}}</strong><div v-for="note in check.findings" :key="note">{{note}}</div>
               </div>
@@ -178,9 +183,7 @@ function save(){
                 <button @click="review">{{dirty?'保存修改并复查':'检查用药风险'}}</button>
                 <button class="primary" :disabled="dirty||check?.risk!=='PASS'" @click="save">确认保存处方</button>
               </div>
-            </template>
-            <p v-else-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
-          </template>
+          </footer>
         </section>
       </div>
     </fieldset>

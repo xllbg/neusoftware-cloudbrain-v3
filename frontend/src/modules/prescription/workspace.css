@@ -2,14 +2,14 @@
 body:has(.rx48){margin:0}
 .rx48 *{box-sizing:border-box}
 .rx48 header{background:white;border-bottom:1px solid #e1e8f1}
-.rx48 header>div,.rx48 main{max-width:1400px;padding:0 3%;margin:auto}
+.rx48 header>div,.rx48 main{max-width:1680px;padding:0 1.7%;margin:auto}
 .rx48 header>div,.rx48 .actions,.rx48 .summary,.rx48 .drug{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.rx48 header>div{min-height:70px}
+.rx48 header>div{min-height:54px}
 .rx48 header strong{font-size:19px;margin-right:25px}
 .rx48 header b{color:#1769df}
 .rx48 header .cross{display:grid;place-items:center;font:700 28px Arial;color:white;background:linear-gradient(135deg,#388cff,#1055d1);border-radius:10px;width:37px;height:37px}
 .rx48 fieldset{border:none;min-width:0;margin:0;padding:0 0 40px}
-.rx48 h1{font-size:25px;margin:22px 0 15px}
+.rx48 h1{font-size:17px;color:#1769df;margin:0}
 .rx48 h2{font-size:17px;border-bottom:1px solid #e1e8f1;padding:0 0 14px;margin:0 0 16px}
 .rx48 button+h2{margin-top:25px}
 .rx48 small{font-size:13px;font-weight:400;color:#60758d;margin-left:12px}
@@ -35,10 +35,58 @@ body:has(.rx48){margin:0}
 .rx48 .end{justify-content:flex-end;margin-bottom:0}
 .rx48 .pair,.rx48 .inputs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 .rx48 .inputs{grid-template-columns:repeat(auto-fit,minmax(94px,1fr))}
-.rx48 .drug{justify-content:space-between}
-.rx48 .drug button{border:none;font-size:13px;color:#b94130}
+.rx48 .drug{overflow-wrap:anywhere}
+.rx48 article>button{border:none;font-size:13px;color:#b94130}
 .rx48 article{border-bottom:1px solid #e1e8f1;padding:12px 0}
 .rx48 .notice,.rx48 .hint{margin:15px 0;padding:13px 16px;border-radius:9px;font-size:14px}
 .rx48 .notice{background:#fff3df;color:#955009}
 .rx48 .pass{background:#e5faf2;color:#087858}
+.rx48 header small{margin-left:auto}
+.rx48 article{display:grid;grid-template-columns:1fr auto;align-items:center}
+.rx48 .inputs{grid-column:1/-1}
+.rx48 .summary b,.rx48 .choice,.rx48 .notice{overflow-wrap:anywhere}
+@media(min-width:851px){
+  .rx48{height:100dvh;min-height:480px;display:flex;flex-direction:column;font-size:14px}
+  .rx48 main{flex:1;min-height:0;width:100%;display:flex;flex-direction:column;padding-block:12px}
+  .rx48 fieldset{display:grid;grid-template-rows:auto minmax(0,1fr);flex:1;min-height:0;padding:0;gap:12px}
+  .rx48 .columns{grid-template-columns:minmax(350px,37%) minmax(0,1fr);grid-template-rows:minmax(0,1fr);align-items:start;gap:12px;min-height:0}
+  .rx48 .columns>.card{max-height:100%}
+  .rx48 .card{padding:14px 18px;border-radius:10px;overflow:auto}
+  .rx48 .summary{padding:10px 18px;margin:0;max-height:17vh;gap:12px 3vw}
+  .rx48 .summary b{display:inline;margin-left:6px}
+  .rx48 .summary span:nth-child(3) b{color:#9d5100;background:#fff3df;padding:3px 7px;border-radius:5px}
+  .rx48 h2{font-size:16px;margin:0 0 10px;padding-bottom:8px}
+  .rx48 button+h2{margin-top:14px}
+  .rx48 p{margin:7px 0 10px}
+  .rx48 input,.rx48 textarea,.rx48 button{padding:6px 10px;line-height:1.45}
+  .rx48 textarea{resize:vertical;min-height:46px}
+  .rx48 label{margin-bottom:9px}
+  .rx48 .card>label{grid-template-columns:64px 1fr;align-items:center}
+  .rx48 .pair{margin-top:10px}
+  .rx48 .actions{margin:8px 0;gap:8px}
+  .rx48 .toolbar button{padding:5px 12px}
+  .rx48 .toolbar button:not([class]){margin-left:auto}
+  .rx48 article{padding:8px 0}
+  .rx48 .inputs{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:3px}
+  .rx48 .inputs label{margin:0;font-size:13px;color:#516780}
+  .rx48 .inputs input{font-size:14px;padding-inline:7px;color:#172b47}
+  .rx48 .card.rx-panel{display:flex;flex-direction:column;overflow:hidden;padding:0}
+  .rx48 .rx-body{padding:14px 18px;overflow:auto;min-height:0;flex:0 1 auto}
+  .rx48 footer{padding:10px 18px;border-top:1px solid #e1e8f1;background:#fcfdff}
+  .rx48 .notice,.rx48 .hint{margin:0 0 8px;padding:8px 12px;max-height:14vh;overflow:auto}
+  .rx48 .end{margin:0}
+}
+@media(min-width:851px) and (max-height:700px){
+  .rx48 .columns>.card:first-child{padding-block:10px}
+  .rx48 .card>label{margin-bottom:6px}
+  .rx48 .pair{margin-top:6px}
+  .rx48 button+h2{margin-top:9px}
+  .rx48 h2{margin-bottom:6px}
+}
+@media(min-width:1150px){
+  .rx48 article{grid-template-columns:minmax(98px,1.2fr) minmax(0,5fr) auto;gap:9px;align-items:end;padding:10px 0}
+  .rx48 .drug{padding-bottom:6px}
+  .rx48 article>button{grid-column:3;grid-row:1}
+  .rx48 .inputs{grid-column:2;grid-row:1;margin:0}
+}
 @media(max-width:850px){.rx48 .columns{grid-template-columns:100%}.rx48 header span{display:none}.rx48 .card{padding:15px}}
