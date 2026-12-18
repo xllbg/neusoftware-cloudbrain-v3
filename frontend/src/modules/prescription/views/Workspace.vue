@@ -13,6 +13,23 @@ const dxList=ref<DiagnosisDTO[]>([]), dxId=ref(''), suggestions=ref<Suggestion[]
 const diagnosis=reactive({diagnosisCode:'',diagnosisName:''})
 const orders=ref<PrescriptionDTO[]>([]), order=ref<PrescriptionDTO>()
 const lines=ref<PrescriptionItemDTO[]>([]), check=ref<Check>(), candidates=ref<Match[]>([])
+const dxKey=(d:Pick<DiagnosisDTO,'diagnosisCode'|'diagnosisName'>)=>
+  JSON.stringify([d.diagnosisCode.trim().toUpperCase(),d.diagnosisName.trim()])
+const uniqueDiagnoses=computed(()=>{
+  const entries=new Map<string,DiagnosisDTO>()
+  for(const d of dxList.value){
+    if(!entries.has(dxKey(d)) || d.diagnosisId===dxId.value) entries.set(dxKey(d),d)
+  }
+  return [...entries.values()]
+})
+const specifications=reactive<Record<string,string>>({})
+async function lookupSpecification(item:PrescriptionItemDTO){
+  if(specifications[item.drugId])return
+  try {
+    const match=(await rx.drugs(item.drugName)).find(d=>d.drugId===item.drugId)
+    if(match)specifications[item.drugId]=match.specification
+  } catch { /* Catalog data is optional for viewing historical prescriptions. */ }
+}
 const keyword=ref(''), results=ref<DrugDTO[]>([]), error=ref(''), busy=ref(false)
 const active=computed(()=>visit.value?.status==='IN_PROGRESS')
 const editing=computed(()=>active.value && order.value?.status==='DRAFT')
@@ -45,7 +62,10 @@ function choose(o?:PrescriptionDTO){
   lines.value=o?.items.map(i=>({...i}))??[]
   check.value=undefined
   results.value=[]
-  if(o)dxId.value=o.diagnosisId
+  if(o){
+    dxId.value=o.diagnosisId
+    o.items.forEach(lookupSpecification)
+  }
 }
 function replace(o:PrescriptionDTO){
   choose(o)
@@ -74,6 +94,11 @@ function selectDx(value:string) {
   choose(orders.value.find(x=>x.diagnosisId===value && x.status==='DRAFT'))
 }
 function approve(){
+  const existing=uniqueDiagnoses.value.find(d=>dxKey(d)===dxKey(diagnosis))
+  if(existing){
+    error.value='这条诊断已确认，无需重复提交'
+    return
+  }
   if(!window.confirm('确认将此诊断写入本次就诊？'))return
   run(async()=>{
     const body={...diagnosis,encounterId:id,confirmed:true as const}
@@ -86,6 +111,7 @@ function approve(){
 const plan=()=>({encounterId:id,diagnosisId:dxId.value})
 function add(d:DrugDTO) {
   if(lines.value.some(i=>i.drugId===d.drugId))return
+  specifications[d.drugId]=d.specification
   lines.value.push({drugId:d.drugId,drugName:d.name,unit:d.unit,dosage:'',frequency:'',route:'',duration:'',quantity:''})
   check.value=undefined
   results.value=[]
@@ -110,15 +136,16 @@ function save(){
 
 <template>
 <div class="rx48">
-  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><h1>处方助手</h1><small>就诊编号 {{id}}</small></div></header>
+  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><h1>处方助手</h1></div></header>
   <main>
     <div v-if="error" role="alert" class="notice">{{error}} <button v-if="!visit" @click="load">重试</button></div>
     <div v-if="!visit && busy" class="card">正在读取就诊资料…</div>
     <fieldset v-if="visit" :disabled="busy">
       <section class="card summary">
         <strong>{{patient?.name}}</strong>
+        <span>就诊编号 <b>{{id}}</b></span>
         <span>病历号 <b>{{patient?.medicalRecordNo}}</b></span>
-        <span>过敏史 <b>{{profile?.allergies?.join('、')??'待核对'}}{{profile?.allergies?.length===0?'无':''}}</b></span>
+        <span class="allergy">过敏史 <b>{{profile?.allergies?.join('、')??'待核对'}}{{profile?.allergies?.length===0?'无':''}}</b></span>
         <span>当前用药 <b>{{profile?.currentMedications?.join('、')??'待核对'}}{{profile?.currentMedications?.length===0?'无':''}}</b></span>
         <em>{{active?'接诊中':visit.status==='WAITING'?'待接诊':'已结束'}}</em>
       </section>
@@ -130,11 +157,11 @@ function save(){
             <label>主诉<input v-model.trim="info.chiefComplaint" @input="suggestions=[]"></label>
             <label>现病史<textarea v-model.trim="info.presentIllness" @input="suggestions=[]"></textarea></label>
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
-            <button class="wide" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=await rx.suggest(info);if(!suggestions.length) empty('暂无建议')})">生成辅助诊断</button>
+            <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=await rx.suggest(info);if(!suggestions.length) empty('暂无建议')})">生成辅助诊断</button>
             <button v-for="s in suggestions" :key="s.diagnosisCode" class="choice" @click="diagnosis.diagnosisCode=s.diagnosisCode??'';diagnosis.diagnosisName=s.diagnosisName">
               {{s.diagnosisName}} · {{s.reason}}
             </button>
-            <div class="pair">
+            <div class="dx-fields">
               <label>诊断编码<input v-model.trim="diagnosis.diagnosisCode"></label>
               <label>诊断名称<input v-model.trim="diagnosis.diagnosisName"></label>
             </div>
@@ -142,7 +169,10 @@ function save(){
           </template>
           <h2>已确认诊断</h2>
           <p v-if="!dxList.length">暂无诊断</p>
-          <button v-for="d in dxList" :key="d.diagnosisId" class="choice" :class="{selected:d.diagnosisId===dxId}" @click="selectDx(d.diagnosisId)">{{d.diagnosisCode}}　{{d.diagnosisName}}</button>
+          <button v-for="d in uniqueDiagnoses" :key="dxKey(d)" class="choice dx-entry" :class="{selected:d.diagnosisId===dxId}" @click="d.diagnosisId!==dxId&&selectDx(d.diagnosisId)">
+            <strong>{{d.diagnosisName}}</strong><span>{{d.diagnosisCode}}</span>
+            <em v-if="order?.diagnosisId===d.diagnosisId" title="仅指当前处方关联的诊断">处方主诊断</em>
+          </button>
         </section>
         <section class="card rx-panel">
           <div class="rx-body">
@@ -154,25 +184,27 @@ function save(){
             <button v-if="!editing" class="primary" @click="run(async()=>replace(await once(['draft',plan()],k=>rx.draft(plan(),k))))">生成处方草稿</button>
             </template>
           </div>
+          <div v-if="editing" class="add-tools">
+              <form class="actions" @submit.prevent="run(async()=>{results=await rx.drugs(keyword);if(!results.length) empty('未找到匹配的药品')})">
+                <strong>添加药品</strong>
+                <input aria-label="药品名称或编码" v-model.trim="keyword" placeholder="药品名称或编码" required>
+                <button>搜索药品</button>
+              </form>
+              <button class="choice" v-for="d in results" :disabled="lines.some(i=>i.drugId===d.drugId)" :key="d.drugId" @click="add(d)">＋ {{d.name}} · {{d.specification}}</button>
+            </div>
           <div v-for="c in candidates" :key="c.drug.drugId" class="hint">{{c.drug.name}} · {{c.reason}}</div>
           <p v-if="!order">{{dxId?'尚未生成处方':'等待医生确认诊断'}}</p>
           <template v-if="order">
             <article v-for="(line,i) in lines" :key="line.drugId">
-              <div class="drug"><strong>{{i+1}}　{{line.drugName}}</strong></div><button v-if="editing" @click="lines.splice(i,1);check=undefined">移除</button>
+              <div class="drug"><span class="index">{{i+1}}</span><strong>{{line.drugName}}</strong>
+                <span v-if="specifications[line.drugId]" class="spec">{{specifications[line.drugId]}}</span></div><button v-if="editing" @click="lines.splice(i,1);check=undefined">移除</button>
               <div class="inputs">
                 <label v-for="f in fields" :key="f">{{names[f]}}{{f==='quantity'?'（'+line.unit+'）':''}}
                   <input v-model="line[f]" :readonly="!editing" @input="check=undefined">
                 </label>
               </div>
             </article>
-            <template v-if="editing">
-              <form class="actions" @submit.prevent="run(async()=>{results=await rx.drugs(keyword);if(!results.length) empty('未找到匹配的药品')})">
-                <input aria-label="药品名称或编码" v-model.trim="keyword" placeholder="药品名称或编码" required>
-                <button>搜索药品</button>
-              </form>
-              <button class="choice" v-for="d in results" :key="d.drugId" @click="add(d)">＋ {{d.name}} · {{d.specification}}</button>
-            </template>
-            <p v-else-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
+            <p v-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
           </template>
           </div>
           <footer v-if="editing">
