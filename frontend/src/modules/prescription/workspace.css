@@ -88,7 +88,7 @@ body:has(.rx48){margin:0}
 .rx48 .summary .allergy b{display:inline-block;background:#fff2dc;color:#944909;border-radius:5px;padding:1px 8px}
 .rx48 .choice{width:100%}
 .rx48 .assist,.rx48 .approve{display:block;margin:0 auto;width:min(210px,100%);padding:6px 16px}
-.rx48 .assist{border-radius:20px;background:#f4f8ff;border-color:#bfd7ff;margin-bottom:12px}
+.rx48 .assist{margin-bottom:12px}
 .rx48 .confirmed-heading{margin-top:18px}
 .rx48 .choice.dx-entry{border:0;padding:6px 0;color:#172b47;background:transparent;margin:0;gap:9px}
 .rx48 .dx-entry em{background:transparent;font-size:13px;color:#1769df;padding:0}
