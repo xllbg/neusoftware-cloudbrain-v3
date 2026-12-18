@@ -1,0 +1,123 @@
+package com.neuedu.cloudhospital.modules.prescription.service.impl;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.neuedu.cloudhospital.modules.prescription.dto.Requests.*;
+import com.neuedu.cloudhospital.modules.prescription.entity.RxRows.Key;
+import com.neuedu.cloudhospital.modules.prescription.facade.RxQueries;
+import com.neuedu.cloudhospital.modules.prescription.mapper.RxMapper;
+import com.neuedu.cloudhospital.modules.prescription.service.*;
+import com.neuedu.cloudhospital.modules.prescription.vo.SafetyResult;
+import com.neuedu.cloudhospital.shared.dto.*;
+import com.neuedu.cloudhospital.shared.enums.*;
+import com.neuedu.cloudhospital.modules.prescription.enums.DrugRisk;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import java.time.*;
+import java.util.*;
+import java.util.function.Supplier;
+import static com.neuedu.cloudhospital.modules.prescription.service.RxFailure.require;
+
+@Service
+@Profile({"mysql","prod"})
+public class RxWorkflow {
+    private final RxMapper db;
+    private final RxAccess access;
+    private final RxQueries queries;
+    private final SafetyReview review;
+    private final ObjectMapper json;
+
+    public RxWorkflow(RxMapper db,RxAccess access,RxQueries queries,SafetyReview review,ObjectMapper json) {
+        this.db=db;
+        this.access=access;
+        this.queries=queries;
+        this.review=review;
+        this.json=json;
+    }
+
+    public DiagnosisDTO diagnosis(long visit,long dx) {
+        access.read(visit);
+        var diagnosis=db.diagnosis(dx,visit);
+        require(diagnosis!=null,422,"请先确认本次就诊的诊断");
+        return diagnosis;
+    }
+    public SafetyResult check(Check req) {
+        var visit=access.read(req.encounterId());
+        var dx=diagnosis(req.encounterId(),req.diagnosisId());
+        return review.review(dx.diagnosisCode(),access.profile(visit),req.items());
+    }
+
+    private <T> T once(String op,String key,Object req,Class<T> type,Supplier<T> write) {
+        require(key!=null && !key.isBlank(),400,"缺少幂等键");
+        return RxAccess.needed(access.receipts()).once(access.doctor().userId(),op,key,req,type,write);
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public DiagnosisDTO diagnose(Diagnosis req,String key) {
+        require(req.confirmed(),422,"医生尚未确认");
+        access.read(req.encounterId());
+        return once("confirmDiagnosis",key,req,DiagnosisDTO.class,()->access.locked(req.encounterId(),()->{
+            var id=new Key();
+            db.insertDiagnosis(id,req.encounterId(),access.doctor().doctorId(),req.diagnosisCode(),req.diagnosisName());
+            return db.diagnosis(id.id,req.encounterId());
+        }));
+    }
+
+    // A proposal has already been produced outside the encounter lock.
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public PrescriptionDTO draft(Plan plan,List<PrescriptionItemDTO> proposal,String key) {
+        long visit=plan.encounterId();
+        access.read(visit);
+        return once("draftPrescription",key,plan,PrescriptionDTO.class,()->access.locked(visit,()->{
+            diagnosis(visit,plan.diagnosisId());
+            var id=new Key();
+            db.draft(id,visit,access.doctor().doctorId(),plan.diagnosisId());
+            return writeItems(id.id,proposal);
+        }));
+    }
+
+    private PrescriptionDTO writeItems(long id,List<PrescriptionItemDTO> items) {
+        require(!items.isEmpty(),422,"缺少药品");
+        var seen=new HashSet<Long>();
+        for (var item:items) {
+            var drug=db.drug(item.drugId());
+            require(drug!=null && seen.add(item.drugId()) && drug.name().equals(item.drugName())
+                && drug.unit().equals(item.unit()),422,"药品编号、名称、单位不符或重复");
+            db.add(id,item);
+        }
+        return queries.detail(id);
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public PrescriptionDTO edit(long id,Edit req) {
+        var rx=queries.detail(id);
+        return access.locked(rx.encounterId(),()->{
+            require(db.bump(id,req.version())==1,409,"草稿已变更，请刷新");
+            db.removeItems(id);
+            return writeItems(id,req.items());
+        });
+    }
+
+    public void verifyAccess(long id) { queries.detail(id); }
+
+    public void requireDraft(long id,int version) {
+        var rx=queries.detail(id);
+        require(rx.status()==PrescriptionStatus.DRAFT && rx.version()==version,409,"草稿已变化");
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public PrescriptionDTO confirm(long id,Confirm req,String key) {
+        require(req.confirmed(),422,"医生尚未确认");
+        long visit=queries.detail(id).encounterId();
+        return once("confirmPrescription",key,List.of(id,req),PrescriptionDTO.class,()->access.locked(visit,()->{
+            var rx=queries.detail(id);
+            require(rx.status()==PrescriptionStatus.DRAFT && rx.version()==req.version(),409,"草稿已变化");
+            var safety=check(new Check(visit,rx.diagnosisId(),rx.items()));
+            require(safety.risk()==DrugRisk.PASS,422,"复核未通过："+String.join("；",safety.findings()));
+            var time=LocalDateTime.now(ZoneId.of("Asia/Shanghai")).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+            require(db.confirm(id,req.version(),time)==1,409,"草稿已变更");
+            db.audit(id,req.version(),"PASS",json.valueToTree(safety.findings()).toString());
+            return queries.detail(id);
+        }));
+    }
+}

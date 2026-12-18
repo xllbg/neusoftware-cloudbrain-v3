@@ -1,0 +1,189 @@
+<script setup lang="ts">
+import {computed,onMounted,reactive,ref} from 'vue'
+import {isAxiosError} from 'axios'
+import type {ClinicalInfoDTO, DiagnosisDTO, EncounterDTO, HealthProfileDTO, PatientDTO,
+  PrescriptionDTO, PrescriptionItemDTO, DrugDTO} from '../../../types/shared'
+import {rx,type Check,type Match,type Suggestion} from '../api/rx'
+import '../workspace.css'
+
+const {id}=defineProps<{id:string}>()
+const visit=ref<EncounterDTO>(), patient=ref<PatientDTO>(), profile=ref<HealthProfileDTO>()
+const info=reactive<ClinicalInfoDTO>({encounterId:id,chiefComplaint:'',presentIllness:''})
+const dxList=ref<DiagnosisDTO[]>([]), dxId=ref(''), suggestions=ref<Suggestion[]>([])
+const diagnosis=reactive({diagnosisCode:'',diagnosisName:''})
+const orders=ref<PrescriptionDTO[]>([]), order=ref<PrescriptionDTO>()
+const lines=ref<PrescriptionItemDTO[]>([]), check=ref<Check>(), candidates=ref<Match[]>([])
+const keyword=ref(''), results=ref<DrugDTO[]>([]), error=ref(''), busy=ref(false)
+const active=computed(()=>visit.value?.status==='IN_PROGRESS')
+const editing=computed(()=>active.value && order.value?.status==='DRAFT')
+const dirty=computed(()=>JSON.stringify(lines.value)!==JSON.stringify(order.value?.items))
+const labels={BLOCK:'存在冲突',WARNING:'需要调整',UNKNOWN:'资料不足',PASS:'审核通过'}
+const fields=['dosage','frequency','route','duration','quantity'] as const
+const names={dosage:'单次用量',frequency:'频次',route:'途径',duration:'疗程',quantity:'总量'}
+const keys=new Map<string,string>()
+function empty(message:string) { error.value=message }
+async function once<T>(signature:unknown, send:(key:string)=>Promise<T>) {
+  const name=JSON.stringify(signature)
+  const key=keys.get(name)??Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
+  keys.set(name,key)
+  const value=await send(key)
+  keys.delete(name)
+  return value
+}
+async function run(action:()=>Promise<void>) {
+  if(busy.value)return
+  busy.value=true
+  error.value=''
+  try{await action()}catch(e){
+    error.value=isAxiosError(e)?e.response?.data?.message||'无法连接就诊服务，请稍后重试':(e as Error).message
+  }finally{busy.value=false}
+}
+function choose(o?:PrescriptionDTO){
+  if(o && o.encounterId!==id) throw Error('处方与就诊不匹配')
+  candidates.value=[]
+  order.value=o
+  lines.value=o?.items.map(i=>({...i}))??[]
+  check.value=undefined
+  results.value=[]
+  if(o)dxId.value=o.diagnosisId
+}
+function replace(o:PrescriptionDTO){
+  choose(o)
+  orders.value=[o,...orders.value.filter(x=>x.prescriptionId!==o.prescriptionId)]
+}
+function load(){
+  return run(async()=>{
+    if(!/^[1-9]\d{0,18}$/.test(id))throw Error('就诊编号无效')
+    const v=await rx.encounter(id)
+    if(v.encounterId!==id)throw Error('就诊信息不匹配')
+    const [p,h,dx,all]=await Promise.all([rx.patient(v.patientId),rx.profile(v.patientId),rx.diagnoses(id),rx.prescriptions(id)])
+    if(p.patientId!==v.patientId||h.patientId!==v.patientId||[...dx,...all].some(x=>x.encounterId!==id))
+      throw Error('患者或就诊信息不匹配')
+    patient.value=p;profile.value=h;dxList.value=dx;orders.value=all
+    dxId.value=dx[0]?.diagnosisId??''
+    choose(all.find(x=>x.status==='DRAFT')??all[0])
+    visit.value=v
+  })
+}
+onMounted(load)
+function windowConfirm(){return window.confirm("放弃未保存的处方修改？")}
+function selectDx(value:string) {
+  if(dirty.value && order.value && !window.confirm('放弃未保存的处方修改？'))return
+  dxId.value=value
+  candidates.value=[]
+  choose(orders.value.find(x=>x.diagnosisId===value && x.status==='DRAFT'))
+}
+function approve(){
+  if(!window.confirm('确认将此诊断写入本次就诊？'))return
+  run(async()=>{
+    const body={...diagnosis,encounterId:id,confirmed:true as const}
+    const dx=await once(body,key=>rx.confirmDiagnosis(body,key))
+    dxList.value.unshift(dx)
+    selectDx(dx.diagnosisId)
+    diagnosis.diagnosisCode='';diagnosis.diagnosisName=''
+  })
+}
+const plan=()=>({encounterId:id,diagnosisId:dxId.value})
+function add(d:DrugDTO) {
+  if(lines.value.some(i=>i.drugId===d.drugId))return
+  lines.value.push({drugId:d.drugId,drugName:d.name,unit:d.unit,dosage:'',frequency:'',route:'',duration:'',quantity:''})
+  check.value=undefined
+  results.value=[]
+}
+function review(){
+  run(async()=>{
+    const current=order.value!
+    check.value=undefined
+    if(!lines.value.length)throw Error('请至少保留一个药品条目')
+    if(lines.value.some(i=>fields.some(f=>!i[f].trim())||!/^\d{1,9}(\.\d{1,3})?$/.test(i.quantity)||Number(i.quantity)<=0))
+      throw Error('请补齐用药信息，总量必须为正数且最多三位小数')
+    if(dirty.value) replace(await rx.edit(current.prescriptionId,current.version,lines.value))
+    check.value=await rx.check({...plan(),items:lines.value})
+  })
+}
+function save(){
+  const o=order.value
+  if(!o||dirty.value||check.value?.risk!=='PASS'||!window.confirm('确认提交处方 '+o.prescriptionId+' 的第 '+o.version+' 版？'))return
+  run(async()=>replace(await once(['save',o.prescriptionId,o.version],key=>rx.save(o.prescriptionId,o.version,key))))
+}
+</script>
+
+<template>
+<div class="rx48">
+  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><span>门诊接诊</span><b>处方审核</b></div></header>
+  <main>
+    <h1>处方助手 <small>就诊编号 {{id}}</small></h1>
+    <div v-if="error" role="alert" class="notice">{{error}} <button v-if="!visit" @click="load">重试</button></div>
+    <div v-if="!visit && busy" class="card">正在读取就诊资料…</div>
+    <fieldset v-if="visit" :disabled="busy">
+      <section class="card summary">
+        <strong>{{patient?.name}}</strong>
+        <span>病历号 <b>{{patient?.medicalRecordNo}}</b></span>
+        <span>过敏史 <b>{{profile?.allergies?.join('、')??'待核对'}}{{profile?.allergies?.length===0?'无':''}}</b></span>
+        <span>当前用药 <b>{{profile?.currentMedications?.join('、')??'待核对'}}{{profile?.currentMedications?.length===0?'无':''}}</b></span>
+        <em>{{active?'接诊中':visit.status==='WAITING'?'待接诊':'已结束'}}</em>
+      </section>
+      <div class="columns">
+        <section class="card">
+          <h2>临床信息</h2>
+          <p>既往史　{{profile?.pastHistory||'待核对'}}</p>
+          <template v-if="active">
+            <label>主诉<input v-model.trim="info.chiefComplaint" @input="suggestions=[]"></label>
+            <label>现病史<textarea v-model.trim="info.presentIllness" @input="suggestions=[]"></textarea></label>
+            <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
+            <button class="wide" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=await rx.suggest(info);if(!suggestions.length) empty('暂无建议')})">生成辅助诊断</button>
+            <button v-for="s in suggestions" :key="s.diagnosisCode" class="choice" @click="diagnosis.diagnosisCode=s.diagnosisCode??'';diagnosis.diagnosisName=s.diagnosisName">
+              {{s.diagnosisName}} · {{s.reason}}
+            </button>
+            <div class="pair">
+              <label>诊断编码<input v-model.trim="diagnosis.diagnosisCode"></label>
+              <label>诊断名称<input v-model.trim="diagnosis.diagnosisName"></label>
+            </div>
+            <button class="primary wide" :disabled="!diagnosis.diagnosisCode||!diagnosis.diagnosisName" @click="approve">确认诊断</button>
+          </template>
+          <h2>已确认诊断</h2>
+          <p v-if="!dxList.length">暂无诊断</p>
+          <button v-for="d in dxList" :key="d.diagnosisId" class="choice" :class="{selected:d.diagnosisId===dxId}" @click="selectDx(d.diagnosisId)">{{d.diagnosisCode}}　{{d.diagnosisName}}</button>
+        </section>
+        <section class="card">
+          <h2>处方明细 <small v-if="order">第 {{order.version}} 版 · {{order.status==='DRAFT'?'草稿':'已确认'}}</small></h2>
+          <div class="actions">
+            <button v-for="o in orders" :key="o.prescriptionId" :class="{selected:o.prescriptionId===order?.prescriptionId}" @click="(!dirty||!order||windowConfirm())&&choose(o)">处方 {{o.prescriptionId}}</button>
+          </div>
+          <div class="actions" v-if="active&&dxId">
+            <button @click="run(async()=>{candidates=await rx.recommend(plan());if(!candidates.length) empty('当前没有通过初筛的候选药品')})">匹配药品</button>
+            <button v-if="!editing" class="primary" @click="run(async()=>replace(await once(['draft',plan()],k=>rx.draft(plan(),k))))">生成处方草稿</button>
+          </div>
+          <div v-for="c in candidates" :key="c.drug.drugId" class="hint">{{c.drug.name}} · {{c.reason}}</div>
+          <p v-if="!order">{{dxId?'尚未生成处方':'等待医生确认诊断'}}</p>
+          <template v-if="order">
+            <article v-for="(line,i) in lines" :key="line.drugId">
+              <div class="drug"><strong>{{i+1}}　{{line.drugName}}</strong><button v-if="editing" @click="lines.splice(i,1);check=undefined">移除</button></div>
+              <div class="inputs">
+                <label v-for="f in fields" :key="f">{{names[f]}}{{f==='quantity'?'（'+line.unit+'）':''}}
+                  <input v-model="line[f]" :readonly="!editing" @input="check=undefined">
+                </label>
+              </div>
+            </article>
+            <template v-if="editing">
+              <form class="actions" @submit.prevent="run(async()=>{results=await rx.drugs(keyword);if(!results.length) empty('未找到匹配的药品')})">
+                <input aria-label="药品名称或编码" v-model.trim="keyword" placeholder="药品名称或编码" required>
+                <button>搜索药品</button>
+              </form>
+              <button class="choice" v-for="d in results" :key="d.drugId" @click="add(d)">＋ {{d.name}} · {{d.specification}}</button>
+              <div v-if="check" class="notice" :class="{pass:check.risk==='PASS'}" role="status">
+                <strong>{{labels[check.risk]}}</strong><div v-for="note in check.findings" :key="note">{{note}}</div>
+              </div>
+              <div class="actions end">
+                <button @click="review">{{dirty?'保存修改并复查':'检查用药风险'}}</button>
+                <button class="primary" :disabled="dirty||check?.risk!=='PASS'" @click="save">确认保存处方</button>
+              </div>
+            </template>
+            <p v-else-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
+          </template>
+        </section>
+      </div>
+    </fieldset>
+  </main>
+</div>
+</template>
