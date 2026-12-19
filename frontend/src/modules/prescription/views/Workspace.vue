@@ -156,9 +156,10 @@ function review(){
     refresh.value++
   })
 }
+const incomplete=computed(()=>lines.value.some(i=>[i.dosage,i.frequency,i.route,i.duration].some(v=>!v?.trim()||v.includes('待医生核定'))))
 function save(){
   const o=order.value
-  if(!o||dirty.value||check.value?.risk!=='PASS'||!window.confirm('确认提交处方 '+o.prescriptionId+' 的第 '+o.version+' 版？'))return
+  if(!o||incomplete.value||dirty.value||check.value?.risk!=='PASS'||!window.confirm('确认提交处方 '+o.prescriptionId+' 的第 '+o.version+' 版？'))return
   run(async()=>replace(await once(['save',o.prescriptionId,o.version],key=>rx.save(o.prescriptionId,o.version,key))))
 }
 </script>
@@ -186,7 +187,7 @@ function save(){
             <label>主诉<input v-model.trim="info.chiefComplaint" @input="suggestions=[]"></label>
             <label>现病史<textarea v-model.trim="info.presentIllness" @input="suggestions=[]"></textarea></label>
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
-            <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=await rx.suggest(info);if(!suggestions.length) empty('暂无建议')})">生成辅助诊断</button>
+            <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=await rx.suggest(info);if(!suggestions.length) empty('暂无建议')})">AI 辅助诊断</button>
             <button v-for="s in suggestions" :key="s.diagnosisCode" class="choice" @click="diagnosis.diagnosisCode=s.diagnosisCode??'';diagnosis.diagnosisName=s.diagnosisName">
               {{s.diagnosisName}} · {{s.reason}}
             </button>
@@ -213,7 +214,7 @@ function save(){
             <button v-for="o in orders" :key="o.prescriptionId" :class="{selected:o.prescriptionId===order?.prescriptionId}" @click="(!dirty||!order||windowConfirm())&&choose(o)">处方 {{o.prescriptionId}}</button>
             <div class="tools" v-if="active&&dxId">
             <button @click="run(async()=>{candidates=await rx.recommend(plan());if(!candidates.length) empty('当前没有通过初筛的候选药品')})">匹配药品</button>
-            <button v-if="!editing" class="primary" @click="run(async()=>replace(await once(['draft',plan()],k=>rx.draft(plan(),k))))">生成处方草稿</button>
+            <button v-if="!editing" class="primary" @click="run(async()=>replace(await once(['draft',plan()],k=>rx.draft(plan(),k))))">AI 生成处方草稿</button>
             </div>
           </div>
           <div v-if="editing" class="add-tools">
@@ -268,7 +269,7 @@ function save(){
               </div>
               <div class="actions end">
                 <button @click="review">{{dirty?'保存修改并复查':'检查用药风险'}}</button>
-                <button class="primary" :disabled="dirty||check?.risk!=='PASS'" @click="save">确认保存处方</button>
+                <button class="primary" :disabled="incomplete||dirty||check?.risk!=='PASS'" @click="save">{{incomplete?'请先核定用法用量':'确认保存处方'}}</button>
               </div>
           </footer>
         </section>

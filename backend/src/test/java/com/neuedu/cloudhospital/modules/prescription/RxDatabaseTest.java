@@ -218,6 +218,15 @@ class RxDatabaseTest {
         System.out.printf("RX evaluation: literal=%d/%d graph=%d/%d%n",direct,examples.size(),viaGraph,examples.size());
     }
 
+    @Test void incompleteDraftCannotInvokeSaveTool() {
+        var line=item("DEMO-B");
+        var pending=new PrescriptionItemDTO(line.drugId(),line.drugName(),"待医生核定",line.frequency(),
+                line.route(),line.duration(),line.quantity(),line.unit());
+        var draft=workflow.draft(new Plan(601L,dx),List.of(pending),"pending");
+        assertEquals(422,assertThrows(RxFailure.class,()->assistant.save(draft.prescriptionId(),new Confirm(1,true),"block")).status);
+        assertTrue(queries.hasDrafts(601L));
+    }
+
     @Test void graphEvidenceReachesDraftPrompt() {
         var line=item("DEMO-B");
         String proposal;

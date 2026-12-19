@@ -133,9 +133,18 @@ public class RxWorkflow {
 
     public void verifyAccess(long id) { queries.detail(id); }
 
+    private void requireComplete(PrescriptionDTO rx) {
+        for (var item : rx.items()) {
+            require(java.util.stream.Stream.of(item.dosage(),item.frequency(),item.route(),item.duration())
+                    .noneMatch(value -> value == null || value.isBlank() || value.contains("待医生核定")),
+                    422,"请先核定药品用法和用量，再确认处方");
+        }
+    }
+
     public void requireDraft(long id,int version) {
         var rx=queries.detail(id);
         require(rx.status()==PrescriptionStatus.DRAFT && rx.version()==version,409,"草稿已变化");
+        requireComplete(rx);
     }
 
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
@@ -145,6 +154,7 @@ public class RxWorkflow {
         return once("confirmPrescription",key,List.of(id,req),PrescriptionDTO.class,()->access.locked(visit,()->{
             var rx=queries.detail(id);
             require(rx.status()==PrescriptionStatus.DRAFT && rx.version()==req.version(),409,"草稿已变化");
+            requireComplete(rx);
             var evidence=evidenceFor(rx);
             var safety=evidence.result();
             require(safety.risk()==DrugRisk.PASS,422,"复核未通过："+String.join("；",safety.findings()));
