@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,watch,nextTick} from 'vue'
+import {computed,ref,watch,nextTick,onUnmounted} from 'vue'
 import {layout,route,type Vertex,type Point} from './riskLayout'
 import {rx,type Trace} from '../api/rx'
 import type {PrescriptionDTO,PrescriptionItemDTO} from '../../../types/shared'
@@ -22,12 +22,42 @@ watch(()=>[props.order.prescriptionId,props.order.version,props.dirty,props.refr
   }catch{if(valid)failure.value=true}
 },{immediate:true})
 
-const risksOnly=ref(false),selected=ref(''),expanded=ref(false)
+const risksOnly=ref(false),selected=ref('')
 const positions=ref<Record<string,Point>>({})
 const paths=computed(()=>trace.value?.paths??[])
 const warnings=computed(()=>paths.value.filter(p=>p.risk!=='PASS'))
 const drugs=computed(()=>props.lines.map(i=>i.drugName))
-const graph=computed(()=>layout(risksOnly.value?warnings.value:paths.value,props.patient,props.diagnosis,drugs.value))
+const windowHeight=ref(window.innerHeight)
+const customHeight=ref<number>()
+const defaultHeight=computed(()=>windowHeight.value<=760?128:Math.min(190,Math.round(windowHeight.value*.19)))
+const maximum=computed(()=>Math.max(160,windowHeight.value-364))
+const panelHeight=computed(()=>Math.min(maximum.value,customHeight.value??defaultHeight.value))
+function resizeWindow(){windowHeight.value=window.innerHeight}
+window.addEventListener('resize',resizeWindow)
+onUnmounted(()=>window.removeEventListener('resize',resizeWindow))
+function resize(value:number){
+  customHeight.value=Math.max(100,Math.min(maximum.value,Math.round(value)))
+}
+let grip:{id:number;y:number;height:number}|undefined
+function startResize(e:PointerEvent){
+  if(e.button!==0)return
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  grip={id:e.pointerId,y:e.clientY,height:panelHeight.value}
+}
+function resizePanel(e:PointerEvent){
+  if(grip?.id===e.pointerId)resize(grip.height+grip.y-e.clientY)
+}
+// The viewBox and canvas grow together. Only node centres move apart.
+const scale=computed(()=>defaultHeight.value/160)
+const graph=computed(()=>{
+  const data=layout(risksOnly.value?warnings.value:paths.value,props.patient,props.diagnosis,drugs.value)
+  const height=Math.max(data.height,panelHeight.value/scale.value)
+  for(const n of data.nodes)n.y=20+(n.y-20)*(height-40)/(data.height-40)
+  return {...data,height}
+})
+watch(()=>graph.value.height,(height,old)=>{
+  for(const point of Object.values(positions.value))point.y=18+(point.y-18)*(height-36)/(old-36)
+})
 const links=computed(()=>graph.value.edges.map(e=>({...e,...route(e,positions.value)})))
 const plot=ref<HTMLDivElement>()
 function reset(){
@@ -84,7 +114,13 @@ const findings=computed(()=>warnings.value.map(p=>({
 })))
 </script>
 <template>
-<section class="card risk-graph" :class="{expanded}">
+<section class="card risk-graph">
+  <div v-if="!folded&&graph.nodes.length" class="resize-bar" role="separator" tabindex="0"
+       aria-label="调整用药关系图高度" aria-orientation="horizontal" :aria-valuenow="panelHeight" :aria-valuemin="100" :aria-valuemax="maximum"
+       title="上下拖动调整高度，双击恢复默认高度"
+       @pointerdown.prevent="startResize" @pointermove="resizePanel" @lostpointercapture="grip=undefined"
+       @dblclick="customHeight=undefined" @keydown.up.prevent="resize(panelHeight+20)" @keydown.down.prevent="resize(panelHeight-20)"
+       @keydown.home.prevent="customHeight=undefined"></div>
   <div class="graph-head">
     <h2>用药关系图</h2>
     <span v-if="trace" :class="trace.risk">{{warnings.length?warnings.length+' 项待核对':'已核对'}}</span>
@@ -95,9 +131,8 @@ const findings=computed(()=>warnings.value.map(p=>({
           <button :aria-pressed="risksOnly" @click="risksOnly=true">仅看风险</button>
         </div>
         <button @click="reset">复位</button>
-        <button @click="expanded=!expanded">{{expanded?'还原':'放大'}}</button>
       </template>
-      <button @click="folded=!folded;expanded=false">{{folded?'展开':'收起'}}</button>
+      <button @click="folded=!folded">{{folded?'展开':'收起'}}</button>
     </div>
   </div>
   <template v-if="!folded">
@@ -106,8 +141,8 @@ const findings=computed(()=>warnings.value.map(p=>({
     <p v-else-if="!paths.length">{{trace?'暂无关联记录':'正在读取审核依据…'}}</p>
     <p v-else-if="!graph.nodes.length">暂无待核对的风险。</p>
     <template v-else>
-      <div ref="plot" class="plot">
-        <svg :viewBox="'0 0 1260 '+graph.height" :style="{'--rows':graph.height/160}" aria-label="用药关系图" @click.self="selected=''">
+      <div ref="plot" class="plot" :style="{height:panelHeight+'px'}">
+        <svg :viewBox="'0 0 1260 '+graph.height" :style="{height:graph.height*scale+'px',width:1260*scale+'px'}" aria-label="用药关系图" @click.self="selected=''">
           <defs>
             <marker v-for="(color,key) in colors" :key="key" :id="'arrow-'+key" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
               <path d="M1 1L6 4L1 7" fill="none" :stroke="color"/>
@@ -147,15 +182,17 @@ const findings=computed(()=>warnings.value.map(p=>({
 .rx48 .controls .switch button[aria-pressed=true]{background:#eaf3ff;color:#0764cf;border-color:#86b9fa}
 .switch button:first-child{border-radius:7px 0 0 7px}
 .switch button:last-child{border-radius:0 7px 7px 0}
-.plot{overflow:auto;max-height:clamp(128px,19vh,190px)}
-svg{display:block;width:100%;min-width:1000px;height:calc(var(--rows) * clamp(128px,19vh,190px));user-select:none}
-.expanded .plot{max-height:49vh}
-.expanded svg{height:calc(var(--rows) * 230px);min-width:1812px}
+.risk-graph{position:relative}
+.resize-bar{position:absolute;inset:-6px 0 auto;height:13px;cursor:ns-resize;touch-action:none;user-select:none;display:grid;place-items:center;z-index:1}
+.resize-bar::after{content:'';width:56px;height:4px;border-radius:4px;background:#a7bed8}
+.resize-bar:hover::after,.resize-bar:focus-visible::after,.resize-bar:active::after{background:#377deb}
+.plot{overflow:auto}
+svg{display:block;margin:auto;user-select:none}
 .vertex{cursor:grab;touch-action:none}
 .vertex:active{cursor:grabbing}
 .dim{opacity:.22}
 .vertex:hover rect,.vertex:focus-visible rect,.vertex.chosen rect{stroke:#1872e5;stroke-width:2}
-@media(min-width:851px) and (max-height:760px){.rx48 .risk-graph{padding:6px 16px}.plot{max-height:128px}svg{height:calc(var(--rows) * 128px)}}
+@media(min-width:851px) and (max-height:760px){.rx48 .risk-graph{padding:6px 16px}}
 .node{fill:#edf5ff;stroke:#c3d6ec;stroke-width:1.3}
 .patient rect{fill:#dfeeff;stroke:#689ff4}
 .warn rect{fill:#fff4d4;stroke:#edb649}
