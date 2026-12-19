@@ -72,6 +72,17 @@ public class PrescriptionController {
     @GetMapping("/drugs")
     ApiResponse<?> drugs(@RequestParam @NotBlank String keyword) { return ok(assistant.searchDrugKnowledge(keyword)); }
 
+    @PostMapping("/ai-recommendations")
+    ApiResponse<?> rank(@Valid @RequestBody RxAssistant.CaseInput body) {
+        return ok(assistant.rank(body));
+    }
+
+    @PostMapping("/ai-plan")
+    ApiResponse<?> compose(@Valid @RequestBody RxAssistant.CaseInput body,
+            @RequestHeader("Idempotency-Key") @NotBlank String key) {
+        return ok(assistant.compose(body,key));
+    }
+
     @PostMapping("/drug-recommendations")
     ApiResponse<?> recommend(@Valid @RequestBody Plan body) { return ok(assistant.recommend(body)); }
 

@@ -73,6 +73,7 @@ public class RxAssistant {
             require(chat!=null || openAi,502,"未配置生成模型");
             var text=chat!=null ? chat.call(prompt) : client.chat(prompt);
             var rows=List.of(json.readValue(text,type));
+            if(rows.isEmpty() && (type.equals(Ranking[].class) || type.equals(Decision[].class))) throw new RxFailure(422,"当前资料不足以形成推荐，请补充病情后重试");
             require(!rows.isEmpty() && rows.size()<=12 && rows.stream().allMatch(x->validator.validate(x).isEmpty()),
                 502,"模型输出缺少必要字段");
             return rows;
@@ -128,6 +129,67 @@ public class RxAssistant {
             var path=c.paths().get(0);
             return new Match(c.drug(),path.reason()+" · "+path.source());
         }).toList();
+    }
+
+    public record CaseInput(@jakarta.validation.Valid @jakarta.validation.constraints.NotNull ClinicalInfoDTO clinical,
+                            @jakarta.validation.constraints.Positive long diagnosisId, List<Long> drugIds) {
+        Plan plan() { return new Plan(clinical.encounterId(),diagnosisId); }
+    }
+    public record Ranking(long drugId,@NotBlank String reason) {}
+    public record Decision(long drugId,@NotBlank String assessment,@NotBlank String reviewPoints) {}
+    public record DraftReview(PrescriptionDTO prescription,Decision decision) {}
+
+    private Object context(CaseInput input,List<EvidenceCandidate> drugs) {
+        var c=input.clinical();
+        var dx=workflow.diagnosis(c.encounterId(),input.diagnosisId());
+        var profile=access.profile(access.read(c.encounterId()));
+        var facts=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(c);
+        facts.remove("encounterId");
+        var history=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(profile);
+        history.remove("patientId");
+        return java.util.Map.of("clinical",facts,"history",history,"diagnosis",dx.diagnosisName(),
+                "code",dx.diagnosisCode(),"alternatives",drugs);
+    }
+
+    public List<Match> rank(CaseInput input) {
+        var choices=retrieve(input.plan());
+        require(!choices.isEmpty(),422,"未找到通过初筛的药品，请核对诊断名称、编码及健康资料");
+        var ranks=generate("按确诊和主诉、病史、现用药、过敏史及证据路径，筛选并按相关性排序备选药品。每项仅含 drugId 数字和 reason 中文短句，解释关联与局限。候选是互斥备选，不建议联合使用。不输出剂量，不推断未查明的安全性。无适合项返回空数组。",
+                context(input,choices),Ranking[].class);
+        var seen=new java.util.HashSet<Long>();
+        return ranks.stream().map(r->{
+            require(seen.add(r.drugId()),502,"模型返回重复候选");
+            var match=choices.stream().filter(d->d.drug().drugId()==r.drugId()).findFirst()
+                .orElseThrow(()->new RxFailure(502,"模型返回目录外药品"));
+            return new Match(match.drug(),r.reason()+" · "+match.paths().get(0).source());
+        }).toList();
+    }
+
+    public DraftReview compose(CaseInput input,String key) {
+        var plan=input.plan();
+        var ids=input.drugIds();
+        require(ids!=null&&!ids.isEmpty()&&ids.size()<=12,422,"请先获取推荐药品");
+        access.read(plan.encounterId());
+        var previous=RxAccess.needed(access.receipts()).replay(access.doctor().userId(),"draftPrescription",key,plan,PrescriptionDTO.class);
+        if(previous.isPresent()) return new DraftReview(previous.get(),null);
+        var pool=retrieve(plan);
+        var choices=ids.stream().distinct().map(id->pool.stream().filter(c->c.drug().drugId().equals(id))
+                .findFirst().orElseThrow(()->new RxFailure(422,"候选已变化，请重新推荐"))).toList();
+        var decisions=generate("根据病情、已确认诊断、病史、当前用药、过敏史和相互作用核对路径，从排序的备选中拟定单药演练草稿。仅返回一个对象的数组，drugId 为候选数字编号，assessment 用一句话说明针对本病例的选择依据，reviewPoints 用一句话说明相互作用核对结果、缺失信息及需医生核对事项。不能虚构相互作用、给出剂量或认定安全；资料不足可返回空数组。",
+                context(input,choices),Decision[].class);
+        require(decisions.size()==1,502,"草稿需包含一项选择");
+        var decision=decisions.get(0);
+        var drug=choices.stream().map(EvidenceCandidate::drug).filter(d->d.drugId()==decision.drugId())
+                .findFirst().orElseThrow(()->new RxFailure(502,"模型选择超出推荐范围"));
+        var items=List.of(pending(drug));
+        var safety=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),items));
+        require(safety.risk()==DrugRisk.PASS,422,"草稿未通过用药复查");
+        return new DraftReview(workflow.draft(plan,items,key),decision);
+    }
+
+    private PrescriptionItemDTO pending(DrugDTO drug) {
+        return new PrescriptionItemDTO(drug.drugId(),drug.name(),"待医生核定","待医生核定",
+                "待医生核定","待医生核定",java.math.BigDecimal.ONE,drug.unit());
     }
 
     public record ReferenceChoice(@jakarta.validation.constraints.NotNull Long drugId) {}

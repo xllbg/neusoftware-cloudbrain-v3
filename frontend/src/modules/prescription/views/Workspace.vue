@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,reactive,ref} from 'vue'
+import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {isAxiosError} from 'axios'
 import type {ClinicalInfoDTO, DiagnosisDTO, EncounterDTO, HealthProfileDTO, PatientDTO,
   PrescriptionDTO, PrescriptionItemDTO, DrugDTO} from '../../../types/shared'
@@ -12,11 +12,6 @@ const {id}=defineProps<{id:string}>()
 const visit=ref<EncounterDTO>(), patient=ref<PatientDTO>(), profile=ref<HealthProfileDTO>()
 const catalog=JSON.parse(document.querySelector('script#rx-training')?.textContent||'[]') as string[][]
 const training=catalog.length>0
-const filter=ref('')
-const available=computed(()=>catalog.filter(row=>row.join(' ').toLowerCase().includes(filter.value.trim().toLowerCase())))
-function covered(code:string|undefined,name:string){
-  return catalog.some(([id,...labels])=>id===code&&labels.includes(name.replace(/[\s，,（）()]/g,'')))
-}
 function newCase(){
   if(!dirty.value||windowConfirm())location.assign('/new-case')
 }
@@ -87,6 +82,7 @@ async function run(action:()=>Promise<void>) {
   }finally{busy.value=false}
 }
 function choose(o?:PrescriptionDTO){
+  decision.value=null
   if(o && o.encounterId!==id) throw Error('处方与就诊不匹配')
   candidates.value=[]
   expanded.value=undefined
@@ -138,8 +134,29 @@ function approve(){
     const dx=await once(body,key=>rx.confirmDiagnosis(body,key))
     dxList.value.unshift(dx)
     selectDx(dx.diagnosisId)
+    suggestions.value=[]
     diagnosis.diagnosisCode='';diagnosis.diagnosisName=''
   })
+}
+const phase=ref('')
+const decision=ref<import('../api/rx').Review|null>(null)
+const dxName=computed(()=>dxList.value.find(d=>d.diagnosisId===dxId.value)?.diagnosisName)
+const ready=computed(()=>!!(dxId.value&&info.chiefComplaint.trim()&&info.presentIllness.trim()))
+watch([info,dxId],()=>{candidates.value=[];decision.value=null},{deep:true})
+async function rank(){
+  phase.value='推荐中…'
+  candidates.value=[]
+  try{candidates.value=await rx.rank({clinical:{...info},diagnosisId:dxId.value})}
+  finally{phase.value=''}
+}
+async function compose(){
+  const body={clinical:{...info},diagnosisId:dxId.value,drugIds:candidates.value.map(c=>c.drug.drugId)}
+  phase.value='起草中…'
+  try{
+    const result=await once(['ai-plan',body],k=>rx.compose(body,k))
+    replace(result.prescription)
+    decision.value=result.decision
+  }finally{phase.value=''}
 }
 const plan=()=>({encounterId:id,diagnosisId:dxId.value})
 function add(d:DrugDTO) {
@@ -199,7 +216,7 @@ function save(){
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
             <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=await rx.suggest(info);if(!suggestions.length) empty('暂无建议')})">AI 辅助诊断</button>
             <button v-for="(s,i) in suggestions" :key="i" class="choice suggestion" @click="diagnosis.diagnosisCode=s.diagnosisCode??'';diagnosis.diagnosisName=s.diagnosisName">
-              <b>{{s.diagnosisName}} {{s.diagnosisCode}}</b><span v-if="training" class="coverage">{{covered(s.diagnosisCode,s.diagnosisName)?'有药品资料':'未收录'}}</span>
+              <b>{{s.diagnosisName}} {{s.diagnosisCode}}</b>
               <span class="reason">{{s.reason}}</span>
             </button>
             <div class="dx-fields">
@@ -223,9 +240,9 @@ function save(){
           </h2>
           <div class="actions toolbar">
             <button v-for="o in orders" :key="o.prescriptionId" :class="{selected:o.prescriptionId===order?.prescriptionId}" @click="(!dirty||!order||windowConfirm())&&choose(o)">处方 {{o.prescriptionId}}</button>
-            <div class="tools" v-if="active&&dxId">
-            <button @click="run(async()=>{candidates=await rx.recommend(plan());if(!candidates.length) empty('暂无匹配，请核对诊断编码、名称及过敏记录')})">匹配药品</button>
-            <button v-if="!editing" class="primary" @click="run(async()=>replace(await once(['draft',plan()],k=>rx.draft(plan(),k))))">AI 生成处方草稿</button>
+            <div class="tools" v-if="active&&!editing">
+              <button :disabled="!ready" @click="run(rank)">{{phase==='推荐中…'?phase:'AI 推荐药品'}}</button>
+              <button class="primary" :disabled="!candidates.length" @click="run(compose)">{{phase==='起草中…'?phase:'AI 生成处方草稿'}}</button>
             </div>
           </div>
           <div v-if="editing" class="add-tools">
@@ -236,17 +253,14 @@ function save(){
               </form>
               <button class="choice" v-for="d in results" :disabled="lines.some(i=>i.drugId===d.drugId)" :key="d.drugId" @click="add(d)">＋ {{d.name}} · {{d.specification}}</button>
             </div>
-          <div v-for="c in candidates" :key="c.drug.drugId" class="hint">{{c.drug.name}} · {{c.reason}}</div>
-          <div v-if="training&&!order&&!candidates.length" class="coverage-list">
-            <input v-model="filter" aria-label="搜索收录范围" placeholder="查收录范围 · 输入诊断名或 ICD-10 编码">
-            <div class="coverage-grid">
-              <button v-for="row in available" :key="row[0]" @click="diagnosis.diagnosisCode=row[0];diagnosis.diagnosisName=row[1]">
-                {{row[1]}} <small>{{row[0]}}</small>
-              </button>
-            </div>
-            <p v-if="!available.length">未收录该诊断</p>
+          <div v-for="(c,i) in candidates" :key="c.drug.drugId" class="hint">
+            <b>{{i+1}}　{{c.drug.name}}</b><div>{{c.reason}}</div>
           </div>
-          <p v-if="!training&&!order">{{dxId?'尚未生成处方':'等待医生确认诊断'}}</p>
+          <div v-if="decision&&!dirty" class="hint"><b>方案依据　</b>{{decision.assessment}}<br><b>用药核对　</b>{{decision.reviewPoints}}</div>
+          <div v-if="!order&&!candidates.length" class="sheet">
+            <table><thead><tr><th>序号</th><th>药品与规格</th><th>用法用量</th><th>总量</th></tr></thead></table>
+            <p class="empty-rx">{{!dxId?'等待医生确认诊断':ready?'可根据已确认诊断推荐药品':'请补充主诉和现病史'}}</p>
+          </div>
           <template v-if="order">
             <div class="sheet">
               <table aria-label="处方药品">
@@ -282,7 +296,7 @@ function save(){
           </template>
           </div>
           <footer v-if="editing">
-              <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':graphRisk&&graphRisk!=='PASS'?labels[graphRisk]:'待检查'}}</span></div>
+              <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':graphRisk==='PASS'?'初筛通过':graphRisk?labels[graphRisk]:'待检查'}}</span></div>
               <div v-else class="notice" :class="{pass:check.risk==='PASS'}" role="status">
                 <strong>{{labels[check.risk]}}</strong><span v-if="check.findings.length"> · {{check.findings.length}} 项需核对</span>
                 <div v-if="!graphRisk" v-for="note in check.findings" :key="note">{{note}}</div>
@@ -297,6 +311,16 @@ function save(){
       <RiskGraph v-if="order&&patient" ref="graph" :order="order" :patient="patient.name" :lines="lines"
         :dirty="dirty" :refresh="refresh" :diagnosis="dxList.find(d=>d.diagnosisId===order?.diagnosisId)?.diagnosisName||'本次诊断'"
         @locate="locate" @summary="graphRisk=$event"/>
+      <section v-else-if="patient" class="card before-graph">
+        <h2>用药关系图</h2>
+        <div class="case-flow">
+          <strong>{{patient.name}}</strong><div class="history-branches">
+          <div><i>既往史</i><strong>{{profile?.pastHistory||'待核对'}}</strong></div>
+          <div><i>过敏史</i><strong>{{profile?.allergies?.join('、')|| (profile?.allergies?'无':'待核对')}}</strong>
+          </div><div><i>当前用药</i><strong>{{profile?.currentMedications?.join('、')|| (profile?.currentMedications?'无':'待核对')}}</strong></div></div>
+        </div>
+        <div class="case-flow" v-if="dxName"><strong>{{dxName}}</strong><i>候选药品</i><strong v-for="c in candidates" :key="c.drug.drugId">{{c.drug.name}}</strong><span v-if="!candidates.length">待推荐</span></div>
+      </section>
     </fieldset>
   </main>
 </div>

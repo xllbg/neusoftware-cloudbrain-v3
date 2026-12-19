@@ -179,3 +179,15 @@ body:has(.rx48){margin:0}
 .rx48 .suggestion{display:block;text-align:left;line-height:1.5}
 .rx48 .suggestion .coverage{margin-left:9px}
 .rx48 .suggestion .reason{display:block;color:#485f7b;font-size:13px;margin-top:3px}
+
+.rx48 .before-graph{padding:12px 18px;max-height:25vh;overflow:auto}
+.rx48 .case-flow{display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 0;flex-wrap:wrap}
+.rx48 .case-flow strong{padding:7px 18px;border-radius:8px;background:#edf5ff;color:#164674;border:1px solid #c3d6ec}
+.rx48 .case-flow i{font-style:normal;color:#476b92;font-size:13px}
+.rx48 .case-flow i:after{content:' →'}
+.rx48 .empty-rx{text-align:center;color:#657e9c;padding:40px 0}
+
+.rx48 .history-branches{display:flex;flex-wrap:wrap;gap:12px}
+.rx48 .history-branches>div{display:flex;align-items:center;gap:8px}
+.rx48 .case-flow{min-height:72px}
+.rx48 .before-graph .case-flow+.case-flow{min-height:0}

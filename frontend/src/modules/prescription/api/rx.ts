@@ -25,7 +25,11 @@ async function list<T>(url:string, encounterId:string){
 }
 export type Trace = {risk:Check['risk']; paths:{risk:Check['risk']; nodes:string[]; reason:string; source:string}[]}
 export type Revision = {action:string; prescription:PrescriptionDTO; evidence:Trace}
+type CaseInput={clinical:ClinicalInfoDTO;diagnosisId:string;drugIds?:string[]}
+export type Review={assessment:string;reviewPoints:string}
 export const rx={
+  rank:(body:CaseInput)=>call<Match[]>(base+'/ai-recommendations','POST',body),
+  compose:(body:CaseInput,key:string)=>call<{prescription:PrescriptionDTO;decision:Review|null}>(base+'/ai-plan','POST',body,key),
   evidence:(id:string,version:number)=>call<Trace>(base+'/'+id+'/evidence?version='+version),
   history:(id:string)=>call<Revision[]>(base+'/'+id+'/revisions'),
   encounter:(id:string)=>call<EncounterDTO>('/encounters/'+id),

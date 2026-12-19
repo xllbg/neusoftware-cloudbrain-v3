@@ -16,3 +16,11 @@ catalog.jsonl 保留许可证、原商品名、英文成分、成分代码和适
 4. 更新快照前安装 opencc-python-reimplemented==0.1.7。使用 python extract.py 37.zip 43.zip --date YYYY/MM/DD --output review.jsonl 生成待审文件。按许可证及来源原文复核命中条件后再替换快照，不能直接定时发布。
 
 建议回归用例包括过敏性鼻炎、足癣和便秘。另测名称与编码矛盾、未收录诊断、同成分重复、组合未知和未核定用法拦截。
+
+## 三阶段 AI 初版
+
+工作台沿用诊断建议接口，医生确认后按以下顺序调用两个处方模块扩展。联合 OpenAPI 尚未收录，合并前需要三组评审。原有接口保留。
+
+- POST /api/v1/prescriptions/ai-recommendations 接收 clinical（ClinicalInfoDTO）及 diagnosisId。后端按已确认诊断、过敏史和当前用药初筛。模型对可用候选排序，返回含 drug 和 reason 的列表。不得把列表当作联合用药方案。
+- POST /api/v1/prescriptions/ai-plan 额外接收按推荐顺序排列的 drugIds 和 Idempotency-Key 请求头。后端重新验证候选和药物关系，模型选择单个候选并给出 assessment 与 reviewPoints。返回 prescription 和 decision。模型文字只在本次页面展示，修改后失效，重放请求只返回已保存处方。
+- 所有用法用量均待医生核定。编辑后复查并明确确认才可在演练库完成保存。用药核对只覆盖现有规则，资料不足时不允许提交。
