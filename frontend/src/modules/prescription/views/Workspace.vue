@@ -4,6 +4,7 @@ import {isAxiosError} from 'axios'
 import type {ClinicalInfoDTO, DiagnosisDTO, EncounterDTO, HealthProfileDTO, PatientDTO,
   PrescriptionDTO, PrescriptionItemDTO, DrugDTO} from '../../../types/shared'
 import {rx,type Check,type Match,type Suggestion} from '../api/rx'
+import RiskGraph from './RiskGraph.vue'
 import EvidencePanel from './EvidencePanel.vue'
 import '../workspace.css'
 
@@ -42,6 +43,14 @@ const totals=computed(()=>{
   }
   return [...groups].map(([unit,total])=>total/1000+' '+unit).join(' · ')
 })
+const graph=ref<InstanceType<typeof RiskGraph>>()
+const focusName=ref('')
+const refresh=ref(0)
+const graphRisk=ref<Check['risk']>()
+function locate(name:string){
+  focusName.value=name
+  document.getElementById('rx-item-'+lines.value.find(i=>i.drugName===name)?.drugId)?.scrollIntoView({block:'nearest'})
+}
 const keyword=ref(''), results=ref<DrugDTO[]>([]), error=ref(''), busy=ref(false)
 const active=computed(()=>visit.value?.status==='IN_PROGRESS')
 const editing=computed(()=>active.value && order.value?.status==='DRAFT')
@@ -71,6 +80,7 @@ function choose(o?:PrescriptionDTO){
   if(o && o.encounterId!==id) throw Error('处方与就诊不匹配')
   candidates.value=[]
   expanded.value=undefined
+  focusName.value=""
   order.value=o
   lines.value=o?.items.map(i=>({...i}))??[]
   check.value=undefined
@@ -143,6 +153,7 @@ function review(){
     }
     if(dirty.value) replace(await rx.edit(current.prescriptionId,current.version,lines.value))
     check.value=await rx.check({...plan(),items:lines.value})
+    refresh.value++
   })
 }
 function save(){
@@ -169,8 +180,8 @@ function save(){
       </section>
       <div class="columns">
         <section class="card">
-          <h2>临床信息</h2>
-          <p>既往史　{{profile?.pastHistory||'待核对'}}</p>
+          <h2 class="clinical-title">临床信息</h2>
+          <p class="past">既往史　{{profile?.pastHistory||'待核对'}}</p>
           <template v-if="active">
             <label>主诉<input v-model.trim="info.chiefComplaint" @input="suggestions=[]"></label>
             <label>现病史<textarea v-model.trim="info.presentIllness" @input="suggestions=[]"></textarea></label>
@@ -185,12 +196,13 @@ function save(){
             </div>
             <button class="primary approve" :disabled="!diagnosis.diagnosisCode||!diagnosis.diagnosisName" @click="approve">确认诊断</button>
           </template>
-          <h2 class="confirmed-heading">已确认诊断</h2>
+          <div class="confirmed-group"><h2 class="confirmed-heading">已确认诊断</h2>
           <p v-if="!dxList.length">暂无诊断</p>
           <button v-for="d in uniqueDiagnoses" :key="dxKey(d)" class="choice dx-entry" :class="{selected:d.diagnosisId===dxId}" @click="d.diagnosisId!==dxId&&selectDx(d.diagnosisId)">
             <strong>{{d.diagnosisName}}</strong><span>{{d.diagnosisCode}}</span>
             <em v-if="order?.diagnosisId===d.diagnosisId" title="仅指当前处方关联的诊断">处方主诊断</em>
           </button>
+          </div>
         </section>
         <section class="card rx-panel">
           <div class="rx-body">
@@ -221,9 +233,9 @@ function save(){
                   <tr><th>序号</th><th>药品与规格</th><th>用法用量</th><th>总量</th><th v-if="editing">操作</th></tr>
                 </thead>
                 <tbody v-for="(line,i) in lines" :key="line.drugId">
-                  <tr>
+                  <tr :id="'rx-item-'+line.drugId" :class="{focused:focusName===line.drugName}">
                     <td>{{i+1}}</td>
-                    <td><strong>{{line.drugName}}</strong><span class="spec">{{specifications[line.drugId]}}</span></td>
+                    <td><button class="drug-link" @click="focusName=line.drugName;graph?.pick(line.drugName)">{{line.drugName}}</button><span class="spec">{{specifications[line.drugId]}}</span></td>
                     <td>{{[line.route,line.dosage,line.frequency,line.duration].filter(Boolean).join(' · ')||'待填写'}}</td>
                     <td>{{validQuantity(line.quantity)?Number(line.quantity)+' '+line.unit:'待填写'}}</td>
                     <td v-if="editing">
@@ -249,9 +261,10 @@ function save(){
           </template>
           </div>
           <footer v-if="editing">
-              <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':'待检查'}}</span></div>
+              <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':graphRisk&&graphRisk!=='PASS'?labels[graphRisk]:'待检查'}}</span></div>
               <div v-else class="notice" :class="{pass:check.risk==='PASS'}" role="status">
-                <strong>{{labels[check.risk]}}</strong><div v-for="note in check.findings" :key="note">{{note}}</div>
+                <strong>{{labels[check.risk]}}</strong><span v-if="check.findings.length"> · {{check.findings.length}} 项需核对</span>
+                <div v-if="!graphRisk" v-for="note in check.findings" :key="note">{{note}}</div>
               </div>
               <div class="actions end">
                 <button @click="review">{{dirty?'保存修改并复查':'检查用药风险'}}</button>
@@ -260,6 +273,9 @@ function save(){
           </footer>
         </section>
       </div>
+      <RiskGraph v-if="order&&patient" ref="graph" :order="order" :patient="patient.name" :lines="lines"
+        :dirty="dirty" :refresh="refresh" :diagnosis="dxList.find(d=>d.diagnosisId===order?.diagnosisId)?.diagnosisName||'本次诊断'"
+        @locate="locate" @summary="graphRisk=$event"/>
     </fieldset>
   </main>
 </div>
