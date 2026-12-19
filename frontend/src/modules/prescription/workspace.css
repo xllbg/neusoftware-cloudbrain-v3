@@ -169,3 +169,13 @@ body:has(.rx48){margin:0}
   .rx48 .clinical-title{float:left;margin-right:16px!important;border:none;padding:0!important}
   .rx48 .columns .past{margin:0 0 8px;padding:2px 0 5px;border-bottom:1px solid #edf2f7}
 }
+.rx48 .next-case{margin-left:auto;padding:5px 12px}
+.rx48 header .lab-title{font-size:13px;color:#526984}
+.rx48 .coverage-list{padding:8px 0 15px}
+.rx48 .coverage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:7px;margin-top:10px}
+.rx48 .coverage-grid button{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#25466a;border-color:#dce7f3;text-align:left;font-size:14px}
+.rx48 .coverage-grid button:hover{background:#eff6ff}
+.rx48 .coverage-grid small,.rx48 .coverage{color:#56789f;font-size:12px}
+.rx48 .suggestion{display:block;text-align:left;line-height:1.5}
+.rx48 .suggestion .coverage{margin-left:9px}
+.rx48 .suggestion .reason{display:block;color:#485f7b;font-size:13px;margin-top:3px}

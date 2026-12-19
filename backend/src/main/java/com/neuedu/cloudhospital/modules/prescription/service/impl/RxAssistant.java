@@ -50,6 +50,14 @@ public class RxAssistant {
         this.models=models;
     }
 
+    private TrainingIndex training;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureTraining(@org.springframework.beans.factory.annotation.Value("${rx.training-rules:}") String path)
+            throws java.io.IOException {
+        if (!path.isBlank()) training = new TrainingIndex(java.nio.file.Path.of(path));
+    }
+
     private ChatModel model() {
         var model=models.getIfAvailable();
         require(model!=null,502,"尚未接入公共模型，未执行工具");
@@ -78,8 +86,11 @@ public class RxAssistant {
         ((com.fasterxml.jackson.databind.node.ObjectNode)facts).remove("encounterId");
         var profile=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(history);
         profile.remove("patientId");
-        return generate("根据主诉、体征及病史提出待医生审核的候选，最多三个候选，每项仅含 diagnosisCode、diagnosisName、reason，均为字符串。reason 用中文简述依据和不确定性，未提供的检查结果须说明未提供，严禁表述为阴性、正常或无异常。",
+        var results=generate("按 WHO ICD-10 编码，不用 ICD-10-CM。用简短规范中文名称，不在名称里加解释。根据主诉、体征及病史提出待医生审核的候选，最多三个候选，每项仅含 diagnosisCode、diagnosisName、reason，均为字符串。reason 用中文简述依据和不确定性，未提供的检查结果须说明未提供，严禁表述为阴性、正常或无异常。",
             List.of(facts,profile),Suggestion[].class);
+        if (training==null) return results;
+        return results.stream().map(s -> new Suggestion(training.normalize(s.diagnosisCode(),s.diagnosisName()),
+                s.diagnosisName(),s.reason())).toList();
     }
 
     @Tool(description="按名称或编码检索教学药品目录")
@@ -103,6 +114,8 @@ public class RxAssistant {
         var profile=access.profile(access.read(req.encounterId()));
         var accepted=new ArrayList<EvidenceCandidate>();
         for(var d:db.candidates(dx.diagnosisCode())) {
+            if (d.drugCode().startsWith("TW-") && (training==null ||
+                    !training.matches(dx.diagnosisCode(),dx.diagnosisName()))) continue;
             var evidence=review.retrieve(dx.diagnosisCode(),profile,d);
             if(evidence.risk()==DrugRisk.PASS)
                 accepted.add(new EvidenceCandidate(d.dto(),evidence.paths()));
@@ -117,6 +130,20 @@ public class RxAssistant {
         }).toList();
     }
 
+    public record ReferenceChoice(@jakarta.validation.constraints.NotNull Long drugId) {}
+
+    private List<PrescriptionItemDTO> referenceDraft(List<EvidenceCandidate> candidates) {
+        var selected=generate("仅做说明书资料检索演练。从候选中选择一条与已确认诊断关联的资料。只返回含一个对象的数组，对象只允许 drugId 数字字段。不要生成剂量、疗程或其他医嘱。",
+                candidates,ReferenceChoice[].class);
+        require(selected.size()==1,502,"需选择单条药品资料");
+        var drug=candidates.stream().map(EvidenceCandidate::drug)
+                .filter(d->d.drugId().equals(selected.get(0).drugId())).findFirst()
+                .orElseThrow(()->new RxFailure(502,"药品不在核对范围内"));
+        // The contract requires a positive quantity. One denotes one reference item only.
+        return List.of(new PrescriptionItemDTO(drug.drugId(),drug.name(),"待医生核定","待医生核定",
+                "待医生核定","待医生核定",java.math.BigDecimal.ONE,drug.unit()));
+    }
+
     public PrescriptionDTO draft(Plan req,String key) {
         access.read(req.encounterId());
         var previous=RxAccess.needed(access.receipts()).replay(access.doctor().userId(),"draftPrescription",
@@ -124,7 +151,8 @@ public class RxAssistant {
         if(previous.isPresent()) return previous.get();
         var candidates=retrieve(req);
         require(!candidates.isEmpty(),422,"没有通过初筛的候选条目，请检查资料和知识库");
-        var proposal=generate("依据 paths 中的诊断、成分与规则路径，仅从 drug 候选中拟定待审核的教学草稿，字段 drugId、drugName、dosage、frequency、route、duration、quantity、unit。drugId 和 quantity 为正数，其余为非空字符串。名称、编号、单位须与候选完全一致。按需选择有证据支持的候选。仅为虚构演练，不推测真实剂量，无法确定的用法字段填待医生核定。",
+        var proposal=candidates.stream().anyMatch(c->c.drug().drugCode().startsWith("TW-"))
+                ? referenceDraft(candidates) : generate("依据 paths 中的诊断、成分与规则路径，仅从 drug 候选中拟定待审核的教学草稿，字段 drugId、drugName、dosage、frequency、route、duration、quantity、unit。drugId 和 quantity 为正数，其余为非空字符串。名称、编号、单位须与候选完全一致。按需选择有证据支持的候选。仅为虚构演练，不推测真实剂量，无法确定的用法字段填待医生核定。",
             candidates,PrescriptionItemDTO[].class);
         require(proposal.stream().allMatch(i->candidates.stream().anyMatch(c->c.drug().drugId().equals(i.drugId())
                 && c.drug().name().equals(i.drugName()) && c.drug().unit().equals(i.unit()))),

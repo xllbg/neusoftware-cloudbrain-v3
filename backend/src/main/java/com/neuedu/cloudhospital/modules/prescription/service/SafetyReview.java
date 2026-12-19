@@ -100,6 +100,11 @@ public class SafetyReview {
                 add(BLOCK,"重复用药",a.sourceVersion(),a.name(),kind,b.name());
                 return;
             }
+            if (a.drugCode().startsWith("TW-") && b.drugCode().startsWith("TW-")
+                    && a.ingredient().equals(b.ingredient())) {
+                add(WARNING,"同成分重复，需复核",a.sourceVersion()+" / "+b.sourceVersion(),a.name(),kind,b.name());
+                return;
+            }
             long first=Math.min(a.id(),b.id()), second=Math.max(a.id(),b.id());
             var rule=db.pair(first,second);
             add(rule==null?UNKNOWN:rule.risk(),rule==null?"缺少组合规则":rule.reason(),

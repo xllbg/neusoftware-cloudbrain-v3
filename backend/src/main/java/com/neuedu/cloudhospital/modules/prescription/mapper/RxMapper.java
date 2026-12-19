@@ -11,7 +11,7 @@ public interface RxMapper {
     String HEADER = "select id,encounter_id,doctor_id,diagnosis_id,status,version,confirmed_at from rx_prescription ";
     String DX = "select id,encounter_id,diagnosis_code,diagnosis_name,status from rx_diagnosis where status='CONFIRMED' ";
 
-    @Select(DRUG + "and (drug_code=#{q} or locate(#{q},name)>0) order by id limit 50")
+    @Select(DRUG + "and (drug_code=#{q} or locate(#{q},name)>0 or locate(#{q},ingredient)>0 or locate(#{q},specification)>0) order by id limit 50")
     List<Drug> search(String q);
     @Select("""
         select ingredient,source_version from rx_drug where id=#{id} and enabled
