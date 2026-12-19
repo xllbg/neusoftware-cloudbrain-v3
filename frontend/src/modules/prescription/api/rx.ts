@@ -28,6 +28,7 @@ export type Revision = {action:string; prescription:PrescriptionDTO; evidence:Tr
 type CaseInput={clinical:ClinicalInfoDTO;diagnosisId:string;drugIds?:string[]}
 export type Review={assessment:string;reviewPoints:string}
 export const rx={
+  manual:(body:{encounterId:string;diagnosisId:string;drugIds:string[]},key:string)=>call<PrescriptionDTO>(base+'/manual-drafts','POST',body,key),
   rank:(body:CaseInput)=>call<Match[]>(base+'/ai-recommendations','POST',body),
   compose:(body:CaseInput,key:string)=>call<{prescription:PrescriptionDTO;decision:Review|null}>(base+'/ai-plan','POST',body,key),
   evidence:(id:string,version:number)=>call<Trace>(base+'/'+id+'/evidence?version='+version),

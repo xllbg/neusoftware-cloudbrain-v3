@@ -191,3 +191,12 @@ body:has(.rx48){margin:0}
 .rx48 .history-branches>div{display:flex;align-items:center;gap:8px}
 .rx48 .case-flow{min-height:72px}
 .rx48 .before-graph .case-flow+.case-flow{min-height:0}
+
+.rx48 .manual-title{font-size:14px;margin:12px 0 8px}
+.rx48 .dx-pick{background:#f2f7ff;padding:8px 12px;margin:6px 0;border-radius:7px;color:#45617e;font-size:13px}
+.rx48 .drug-pick,.rx48 .drug-pick label,.rx48 .columns>.card:first-child .dx-pick label{display:flex;align-items:center;gap:8px;margin:0;text-align:left;color:#143e72;font-size:14px;cursor:pointer}
+.rx48 .drug-pick{justify-content:space-between}
+.rx48 .drug-pick button{padding:2px 9px}
+.rx48 .dx-pick input[type=checkbox],.rx48 .drug-pick input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:#1165e5}
+.rx48 .pick-note{color:#556d85;font-size:13px;margin:6px 0}
+.rx48 .tools{flex-wrap:wrap}

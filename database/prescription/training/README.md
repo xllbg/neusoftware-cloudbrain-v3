@@ -24,3 +24,11 @@ catalog.jsonl 保留许可证、原商品名、英文成分、成分代码和适
 - POST /api/v1/prescriptions/ai-recommendations 接收 clinical（ClinicalInfoDTO）及 diagnosisId。后端按已确认诊断、过敏史和当前用药初筛。模型对可用候选排序，返回含 drug 和 reason 的列表。不得把列表当作联合用药方案。
 - POST /api/v1/prescriptions/ai-plan 额外接收按推荐顺序排列的 drugIds 和 Idempotency-Key 请求头。后端重新验证候选和药物关系，模型选择单个候选并给出 assessment 与 reviewPoints。返回 prescription 和 decision。模型文字只在本次页面展示，修改后失效，重放请求只返回已保存处方。
 - 所有用法用量均待医生核定。编辑后复查并明确确认才可在演练库完成保存。用药核对只覆盖现有规则，资料不足时不允许提交。
+
+## 医生选择与预填
+
+同一次就诊可逐项确认多条诊断，每张处方绑定一个主诊断。手动开方 POST /api/v1/prescriptions/manual-drafts 接收 encounterId、diagnosisId、drugIds 和 Idempotency-Key，由医生编辑并复查。AI 起草只在勾选范围内选择一项，未勾选时使用剩余备选。
+
+仅独立成人演练启动参数 -Drx.adultDemo=true 配合训练目录时，B35.3 且描述趾间部位的两个指定产品有可编辑预填。TFDA 43 成分资料核对浓度，频次和疗程参考同成分同浓度的美国标签，不能替代具体产品说明书。数量 1 是单包装演练初值，不是按患处面积推算的全疗程量。其余缺乏模板的草稿用法需人工录入，前端将占位内容转换成空值。
+- https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=5e3de4f6-1470-2c17-e063-6294a90a8f16
+- https://www.dailymed.nlm.nih.gov/dailymed/fda/fdaDrugXsl.cfm?setid=89afb1dc-a236-4154-b8b5-2cab6ad421c8&type=display

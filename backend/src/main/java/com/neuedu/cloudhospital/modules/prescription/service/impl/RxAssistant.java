@@ -181,10 +181,40 @@ public class RxAssistant {
         var decision=decisions.get(0);
         var drug=choices.stream().map(EvidenceCandidate::drug).filter(d->d.drugId()==decision.drugId())
                 .findFirst().orElseThrow(()->new RxFailure(502,"模型选择超出推荐范围"));
-        var items=List.of(pending(drug));
+        var items=List.of(suggested(input,drug));
         var safety=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),items));
         require(safety.risk()==DrugRisk.PASS,422,"草稿未通过用药复查");
         return new DraftReview(workflow.draft(plan,items,key),decision);
+    }
+
+    // Adult training cases only. Do not extrapolate to other strengths, sites or indications.
+    private PrescriptionItemDTO suggested(CaseInput input,DrugDTO drug) {
+        var c=input.clinical();
+        var dx=workflow.diagnosis(c.encounterId(),input.diagnosisId());
+        var text=c.chiefComplaint()+" "+c.presentIllness()+" "+c.physicalExamination();
+        if (training==null || !Boolean.getBoolean("rx.adultDemo") || !"B35.3".equals(dx.diagnosisCode()) ||
+                !text.matches("(?s).*(趾间|趾缝|脚趾之间).*") ||
+                text.matches("(?s).*(足底|脚底|足侧|儿童|孕|哺乳|婴幼|未成年).*")) return pending(drug);
+        String duration=switch(drug.drugCode()) {
+            case "TW-DHY00102252508" -> "4 周";
+            case "TW-DHY00104783903" -> "1 周";
+            default -> null;
+        };
+        if(duration==null)return pending(drug);
+        return new PrescriptionItemDTO(drug.drugId(),drug.name(),"薄涂患处","每日 2 次","外用",
+                duration,java.math.BigDecimal.ONE,drug.unit());
+    }
+
+    public PrescriptionDTO manual(Plan plan,List<Long> ids,String key) {
+        access.read(plan.encounterId());
+        require(ids!=null&&!ids.isEmpty()&&ids.size()<=12,422,"请选择药品");
+        var items=ids.stream().distinct().map(id->{
+            require(id!=null,422,"缺少药品编号");
+            var drug=db.drug(id);
+            require(drug!=null,422,"药品不在目录中");
+            return pending(drug.dto());
+        }).toList();
+        return workflow.manualDraft(plan,items,key);
     }
 
     private PrescriptionItemDTO pending(DrugDTO drug) {

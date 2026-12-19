@@ -68,9 +68,16 @@ public class RxWorkflow {
     // A proposal has already been produced outside the encounter lock.
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public PrescriptionDTO draft(Plan plan,List<PrescriptionItemDTO> proposal,String key) {
+        return createDraft(plan,proposal,key,"draftPrescription",plan);
+    }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public PrescriptionDTO manualDraft(Plan plan,List<PrescriptionItemDTO> proposal,String key) {
+        return createDraft(plan,proposal,key,"manualDraft",List.of(plan,proposal));
+    }
+    private PrescriptionDTO createDraft(Plan plan,List<PrescriptionItemDTO> proposal,String key,String op,Object request) {
         long visit=plan.encounterId();
         access.read(visit);
-        return once("draftPrescription",key,plan,PrescriptionDTO.class,()->access.locked(visit,()->{
+        return once(op,key,request,PrescriptionDTO.class,()->access.locked(visit,()->{
             diagnosis(visit,plan.diagnosisId());
             var id=new Key();
             db.draft(id,visit,access.doctor().doctorId(),plan.diagnosisId());
