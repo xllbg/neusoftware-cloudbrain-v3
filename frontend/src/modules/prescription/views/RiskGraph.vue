@@ -58,7 +58,10 @@ const graph=computed(()=>{
 watch(()=>graph.value.height,(height,old)=>{
   for(const point of Object.values(positions.value))point.y=18+(point.y-18)*(height-36)/(old-36)
 })
-const links=computed(()=>graph.value.edges.map(e=>({...e,...route(e,positions.value)})))
+const links=computed(()=>graph.value.edges.map((e,i)=>{
+  const key='edge:'+i
+  return {...e,key,...route(e,positions.value,positions.value[key])}
+}))
 const plot=ref<HTMLDivElement>()
 function reset(){
   positions.value={}
@@ -85,12 +88,12 @@ function choose(v:Vertex){
   selected.value=selected.value===v.text?'':v.text
   emit('locate',v.text)
 }
-let drag:{id:number;start:Point;origin:Point;node:Vertex;moved:boolean}|undefined
-function down(event:PointerEvent,node:Vertex){
+let drag:{id:number;start:Point;origin:Point;key:string;node?:Vertex;moved:boolean}|undefined
+function down(event:PointerEvent,point:Point,key:string,node?:Vertex){
   if(event.button!==0||drag)return
   const target=event.currentTarget as SVGGElement
   target.setPointerCapture(event.pointerId)
-  drag={id:event.pointerId,start:{x:event.clientX,y:event.clientY},origin:positions.value[node.id]??node,node,moved:false}
+  drag={id:event.pointerId,start:{x:event.clientX,y:event.clientY},origin:positions.value[key]??point,key,node,moved:false}
 }
 function move(event:PointerEvent){
   if(!drag||drag.id!==event.pointerId)return
@@ -101,11 +104,11 @@ function move(event:PointerEvent){
   if(!matrix)return
   const x=Math.max(76,Math.min(1184,drag.origin.x+dx/matrix.a))
   const y=Math.max(18,Math.min(graph.value.height-18,drag.origin.y+dy/matrix.d))
-  positions.value[drag.node.id]={x,y}
+  positions.value[drag.key]={x,y}
 }
 function up(event:PointerEvent){
   if(drag?.id!==event.pointerId)return
-  if(!drag.moved)choose(drag.node)
+  if(!drag.moved&&drag.node)choose(drag.node)
   drag=undefined
 }
 const colors={PASS:'#829bb8',BLOCK:'#db544a',UNKNOWN:'#cd8b23',WARNING:'#cd8b23'}
@@ -150,7 +153,9 @@ const findings=computed(()=>warnings.value.map(p=>({
           </defs>
           <g v-for="(e,i) in links" :key="i" :class="{dim:selected&&!e.related.has(selected)}">
             <path :d="e.d" fill="none" :stroke="colors[e.risk]" :stroke-width="selected&&e.related.has(selected)?2.4:1.5" :marker-end="e.pair?undefined:'url(#arrow-'+e.risk+')'"/>
-            <g v-if="!e.pair||links.length<12||selected&&e.related.has(selected)">
+            <g v-if="!e.pair||links.length<12||selected&&e.related.has(selected)" class="edge-label"
+                @pointerdown="down($event,e,e.key)" @pointermove="move" @pointerup="up" @lostpointercapture="drag=undefined">
+              <title>{{e.label}} · 拖动调整连线</title>
               <rect :x="e.x-e.label.length*7-11" :y="e.y-11" :width="e.label.length*14+22" height="22" rx="11" fill="#f5f9fe" stroke="#d4e1ef"/>
               <text :x="e.x" :y="e.y" class="relation">{{e.label}}</text>
             </g>
@@ -158,7 +163,7 @@ const findings=computed(()=>warnings.value.map(p=>({
           <g v-for="n in graph.nodes" :key="n.id" class="vertex"
               :class="{patient:n.id.startsWith('patient:'),block:n.risk==='BLOCK',warn:n.risk==='WARNING'||n.risk==='UNKNOWN',dim:selected&&!n.related.has(selected),chosen:selected===n.text}"
               :transform="'translate('+(positions[n.id]??n).x+' '+(positions[n.id]??n).y+')'" :role="n.drug?'button':undefined"
-              :tabindex="n.drug?0:undefined" @pointerdown="down($event,n)" @pointermove="move" @pointerup="up" @lostpointercapture="drag=undefined"
+              :tabindex="n.drug?0:undefined" @pointerdown="down($event,n,n.id,n)" @pointermove="move" @pointerup="up" @lostpointercapture="drag=undefined"
               @keydown.enter="choose(n)" @keydown.space.prevent="choose(n)">
             <title>{{n.text}} · 拖动调整位置</title>
             <rect class="node" x="-74" y="-16" width="148" height="32" rx="9"/>
@@ -188,8 +193,8 @@ const findings=computed(()=>warnings.value.map(p=>({
 .resize-bar:hover::after,.resize-bar:focus-visible::after,.resize-bar:active::after{background:#377deb}
 .plot{overflow:auto}
 svg{display:block;margin:auto;user-select:none}
-.vertex{cursor:grab;touch-action:none}
-.vertex:active{cursor:grabbing}
+.edge-label,.vertex{cursor:grab;touch-action:none}
+.edge-label:active,.vertex:active{cursor:grabbing}
 .dim{opacity:.22}
 .vertex:hover rect,.vertex:focus-visible rect,.vertex.chosen rect{stroke:#1872e5;stroke-width:2}
 @media(min-width:851px) and (max-height:760px){.rx48 .risk-graph{padding:6px 16px}}

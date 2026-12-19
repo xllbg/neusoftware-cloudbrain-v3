@@ -7,6 +7,7 @@ import {rx,type Check,type Match,type Suggestion} from '../api/rx'
 import RiskGraph from './RiskGraph.vue'
 import EvidencePanel from './EvidencePanel.vue'
 import '../workspace.css'
+import knownDiagnoses from './diagnoses.json'
 
 const {id}=defineProps<{id:string}>()
 const visit=ref<EncounterDTO>(), patient=ref<PatientDTO>(), profile=ref<HealthProfileDTO>()
@@ -68,7 +69,7 @@ function editable(items:PrescriptionItemDTO[]){
   })
 }
 const dirty=computed(()=>!!order.value&&JSON.stringify(lines.value)!==JSON.stringify(editable(order.value.items)))
-const labels={BLOCK:'存在冲突',WARNING:'需要调整',UNKNOWN:'资料不足',PASS:'审核通过'}
+const labels={BLOCK:'存在冲突',WARNING:'需要调整',UNKNOWN:'资料不足',PASS:'已有规则未发现风险'}
 const fields=['dosage','frequency','route','duration','quantity'] as const
 const names={dosage:'单次用量',frequency:'频次',route:'途径',duration:'疗程',quantity:'总量'}
 const keys=new Map<string,string>()
@@ -132,6 +133,15 @@ function selectDx(value:string) {
 }
 const checkedDx=ref<Suggestion[]>([])
 watch(suggestions,()=>checkedDx.value=[])
+// The standalone preview can supply a newer copy of the training directory.
+const directory=training?catalog:knownDiagnoses
+let autoCode=''
+watch(()=>diagnosis.diagnosisName,name=>{
+  const matches=directory.filter(row=>row.slice(1).includes(name))
+  const code=matches.length===1?matches[0][0]:''
+  if(code||diagnosis.diagnosisCode===autoCode)diagnosis.diagnosisCode=code
+  autoCode=code
+},{flush:'sync'})
 const manualStarted=computed(()=>!!(diagnosis.diagnosisCode||diagnosis.diagnosisName))
 function approve(){
   const entries=[...checkedDx.value.map(x=>({diagnosisCode:x.diagnosisCode||'',diagnosisName:x.diagnosisName}))]
@@ -249,13 +259,14 @@ function save(){
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
             <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=await rx.suggest(info);if(!suggestions.length) empty('暂无建议')})">AI 辅助诊断</button>
             <div v-for="(s,i) in suggestions" :key="i" class="dx-pick">
-              <label><input type="checkbox" v-model="checkedDx" :value="s"><b>{{s.diagnosisName}} {{s.diagnosisCode}}</b></label>
+              <label><input type="checkbox" v-model="checkedDx" :value="s"><b>{{s.diagnosisName}} <small class="dx-code">{{s.diagnosisCode}}</small></b></label>
               <div>{{s.reason}}</div>
             </div>
             <h3 class="manual-title">手动添加诊断</h3>
             <div class="dx-fields">
-              <label>诊断编码<input v-model.trim="diagnosis.diagnosisCode"></label>
-              <label>诊断名称<input v-model.trim="diagnosis.diagnosisName"></label>
+              <label>诊断名称<input list="dx-names" v-model.trim="diagnosis.diagnosisName"></label>
+              <datalist id="dx-names"><option v-for="row in directory" :key="row[0]" :value="row[1]"/></datalist>
+              <label class="dx-code">诊断编码<input v-model.trim="diagnosis.diagnosisCode"></label>
             </div>
             <button class="primary approve" :disabled="!checkedDx.length&&!manualStarted" @click="approve">确认诊断</button>
           </template>
@@ -293,7 +304,7 @@ function save(){
             <button @click="rejectDrug(c.drug.drugId)">驳回</button></div><div>{{c.reason}}</div>
           </div>
           <p v-if="candidates.length" class="pick-note">{{selectedDrugs.length?'已选 '+selectedDrugs.length+' 种 · 手动开方全部加入，AI 从勾选项中选一种':'未勾选时 AI 从剩余候选中选一种'}}</p>
-          <div v-if="decision&&!dirty" class="hint"><b>方案依据　</b>{{decision.assessment}}<br><b>用药核对　</b>{{decision.reviewPoints}}</div>
+          <div v-if="decision&&!dirty" class="hint"><b>方案依据　</b>{{decision.assessment}}<br><b>注意事项　</b>{{decision.reviewPoints}}</div>
           <div v-if="!order&&!candidates.length" class="sheet">
             <table><thead><tr><th>序号</th><th>药品与规格</th><th>用法用量</th><th>总量</th></tr></thead></table>
             <p class="empty-rx">{{!dxId?'等待医生确认诊断':ready?'可根据已确认诊断推荐药品':'请补充主诉和现病史'}}</p>
@@ -334,7 +345,7 @@ function save(){
           </template>
           </div>
           <footer v-if="editing">
-              <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':graphRisk==='PASS'?'初筛通过':graphRisk?labels[graphRisk]:'待检查'}}</span></div>
+              <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':graphRisk==='PASS'?'初筛未发现风险':graphRisk?labels[graphRisk]:'待检查'}}</span></div>
               <div v-else class="notice" :class="{pass:check.risk==='PASS'}" role="status">
                 <strong>{{labels[check.risk]}}</strong><span v-if="check.findings.length"> · {{check.findings.length}} 项需核对</span>
                 <div v-if="!graphRisk" v-for="note in check.findings" :key="note">{{note}}</div>
@@ -363,3 +374,9 @@ function save(){
   </main>
 </div>
 </template>
+
+<style scoped>
+.dx-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(100px,1fr);gap:12px}
+.dx-fields label{min-width:0}
+.dx-code,.dx-code input{color:#59708b;font-weight:400}
+</style>

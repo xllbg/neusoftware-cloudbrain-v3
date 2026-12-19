@@ -127,7 +127,7 @@ public class RxAssistant {
     public List<Match> recommend(Plan req) {
         return retrieve(req).stream().map(c->{
             var path=c.paths().get(0);
-            return new Match(c.drug(),path.reason()+" · "+path.source());
+            return new Match(c.drug(),path.reason());
         }).toList();
     }
 
@@ -170,7 +170,7 @@ public class RxAssistant {
             require(seen.add(r.drugId()),502,"模型返回重复候选");
             var match=choices.stream().filter(d->d.drug().drugId()==r.drugId()).findFirst()
                 .orElseThrow(()->new RxFailure(502,"模型返回目录外药品"));
-            return new Match(match.drug(),r.reason()+" · "+match.paths().get(0).source());
+            return new Match(match.drug(),r.reason());
         }).toList();
     }
 

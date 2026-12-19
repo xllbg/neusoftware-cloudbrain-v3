@@ -80,8 +80,17 @@ export function layout(paths:Evidence[], patient:string, diagnosis:string, drugs
   return {nodes:[...nodes.values()],edges:[...edges.values()],height}
 }
 
-export function route(e:Link,positions:Record<string,Point>){
+export function route(e:Link,positions:Record<string,Point>,bend?:Point){
   const a=positions[e.a.id]??e.a,b=positions[e.b.id]??e.b
+  if(bend){
+    // Intersect the ray towards the dragged label with each node's outline.
+    const anchor=(v:Point)=>{
+      const dx=bend.x-v.x,dy=bend.y-v.y
+      const k=1/Math.max(Math.abs(dx)/74,Math.abs(dy)/16,1)
+      return (v.x+k*dx)+' '+(v.y+k*dy)
+    }
+    return {d:`M${anchor(a)} L${bend.x} ${bend.y} L${anchor(b)}`,x:bend.x,y:bend.y}
+  }
   const y=(a.y+b.y)/2
   if(Math.abs(a.x-b.x)<145&&(!e.pair||Math.abs(a.y-b.y)<=70)){
     const side=Math.sign(b.y-a.y)

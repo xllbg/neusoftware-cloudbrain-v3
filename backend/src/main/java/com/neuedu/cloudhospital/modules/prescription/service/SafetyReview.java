@@ -107,6 +107,8 @@ public class SafetyReview {
             }
             long first=Math.min(a.id(),b.id()), second=Math.max(a.id(),b.id());
             var rule=db.pair(first,second);
+            // No evidence for this pair: omit the edge, never manufacture a PASS path.
+            if(rule==null && "同方药品".equals(kind)) return;
             add(rule==null?UNKNOWN:rule.risk(),rule==null?"缺少组合规则":rule.reason(),
                 "rx_interaction #"+first+"/"+second,a.name(),kind,b.name());
         }
