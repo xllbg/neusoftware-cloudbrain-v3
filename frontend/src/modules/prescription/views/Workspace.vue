@@ -328,7 +328,7 @@ function save(){
               </table>
               <p v-if="!lines.length">暂无药品</p>
             </div>
-            <p class="pick-note" v-if="training&&decision&&!dirty&&!incomplete">成人趾间演练参考 · 数量按一件包装预填，请核对规格与实际用量</p>
+            <p class="pick-note" v-if="training&&decision&&!dirty">{{decision.days?'AI 用法建议 · 仅供成人演练，需医生核定':'暂无可核对的用量建议，请手动填写'}}{{decision.route==='外用'?' · 总量按一件包装估算':''}}</p>
             <div class="totals"><span>合计 <strong>{{lines.length}}</strong> 种药品</span><b>{{training&&incomplete?'用量待核定':totals}}</b></div>
             <p v-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
           </template>

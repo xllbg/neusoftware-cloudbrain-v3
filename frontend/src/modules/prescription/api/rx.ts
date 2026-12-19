@@ -26,7 +26,7 @@ async function list<T>(url:string, encounterId:string){
 export type Trace = {risk:Check['risk']; paths:{risk:Check['risk']; nodes:string[]; reason:string; source:string}[]}
 export type Revision = {action:string; prescription:PrescriptionDTO; evidence:Trace}
 type CaseInput={clinical:ClinicalInfoDTO;diagnosisId:string;drugIds?:string[]}
-export type Review={assessment:string;reviewPoints:string}
+export type Review={assessment:string;reviewPoints:string;days?:number|null;route?:string|null}
 export const rx={
   manual:(body:{encounterId:string;diagnosisId:string;drugIds:string[]},key:string)=>call<PrescriptionDTO>(base+'/manual-drafts','POST',body,key),
   rank:(body:CaseInput)=>call<Match[]>(base+'/ai-recommendations','POST',body),

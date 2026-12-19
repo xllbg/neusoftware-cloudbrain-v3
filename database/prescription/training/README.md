@@ -6,7 +6,7 @@
 
 本项目使用卫生福利部食品药物管理署提供的 [未注销药品许可证](https://data.gov.tw/dataset/9123) 和 [药品详细处方成分](https://data.gov.tw/dataset/9121)，依[政府资料开放授权条款第一版](https://data.gov.tw/license)整理、繁简转换并重新编排。快照筛选日为 2026-12-19。简体检索名、ICD-10 关联和演练规则由项目整理，未经临床验证。
 
-catalog.jsonl 保留许可证、原商品名、英文成分、成分代码和适应症文本。127 条产品中有 34 条进入 60 条索引关系，覆盖 41 个诊断或症状编码。适应症命中不代表适合某位患者。未覆盖组合保留未知状态。没有完整相互作用、剂量或特殊人群审查。新目录的模型只选择资料编号，初始数量 1 是接口占位，不代表实际用量。
+catalog.jsonl 保留许可证、原商品名、英文成分、成分代码和适应症文本。127 条产品中有 34 条进入 60 条索引关系，覆盖 41 个诊断或症状编码。适应症命中不代表适合某位患者。未覆盖组合保留未知状态。没有完整相互作用、剂量或特殊人群审查。没有通过用法校验时，数量 1 是接口占位，工作台编辑时清空。
 
 ## 在空库复现
 
@@ -29,6 +29,13 @@ catalog.jsonl 保留许可证、原商品名、英文成分、成分代码和适
 
 同一次就诊可逐项确认多条诊断，每张处方绑定一个主诊断。手动开方 POST /api/v1/prescriptions/manual-drafts 接收 encounterId、diagnosisId、drugIds 和 Idempotency-Key，由医生编辑并复查。AI 起草只在勾选范围内选择一项，未勾选时使用剩余备选。
 
-仅独立成人演练启动参数 -Drx.adultDemo=true 配合训练目录时，B35.3 且描述趾间部位的两个指定产品有可编辑预填。TFDA 43 成分资料核对浓度，频次和疗程参考同成分同浓度的美国标签，不能替代具体产品说明书。数量 1 是单包装演练初值，不是按患处面积推算的全疗程量。其余缺乏模板的草稿用法需人工录入，前端将占位内容转换成空值。
+仅独立成人演练启动参数 -Drx.adultDemo=true 配合训练目录时启用以下范围。B35.3 且描述趾间部位的两个指定产品有可编辑预填。TFDA 43 成分资料核对浓度，频次和疗程参考同成分同浓度的美国标签，不能替代具体产品说明书。数量 1 是单包装演练初值，不是按患处面积推算的全疗程量。其余缺乏模板的草稿用法需人工录入，前端将占位内容转换成空值。
 - https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=5e3de4f6-1470-2c17-e063-6294a90a8f16
 - https://www.dailymed.nlm.nih.gov/dailymed/fda/fdaDrugXsl.cfm?setid=89afb1dc-a236-4154-b8b5-2cab6ad421c8&type=display
+
+第三次调用按候选编号接收范围，生成单次量、每日次数、途径、天数和数量。五项一并校验，异常时不采用建议。成人鼻炎的口服演练窗口为 1 至 7 天，偶发便秘为 1 至 3 天。这是本地测试边界，不是说明书规定的疗程。只有模板内的药物可用，须复核具体产品、病情及禁忌。总量按每日次数与天数校验，乳膏按一件演练包装校验。
+- https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=1dd299e7-dfdd-459b-bb2b-83e37dd2e63d
+- https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=a462f9c0-45ef-49b1-b0d8-a02a75a4b731
+- https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=852c8ad2-fc7d-4728-b2c6-f64b960fe2ab
+- https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=50ccc700-72cf-4d1e-92f6-6dc98c20928a
+- https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=7d5dd009-c371-43c2-b42d-1b5c7dd09a4d

@@ -136,7 +136,16 @@ public class RxAssistant {
         Plan plan() { return new Plan(clinical.encounterId(),diagnosisId); }
     }
     public record Ranking(long drugId,@NotBlank String reason) {}
-    public record Decision(long drugId,@NotBlank String assessment,@NotBlank String reviewPoints) {}
+    public record Decision(long drugId,@NotBlank String assessment,@NotBlank String reviewPoints,
+                           String dosage, Integer dailyCount, String route, Integer days, Integer quantity) {}
+    record LabelRange(String strength, String dose, String route, int times, int minDays, int maxDays) {
+        boolean accepts(Decision d) {
+            if(!dose.equals(d.dosage()) || !route.equals(d.route()) || d.dailyCount()==null ||
+                    d.dailyCount()!=times || d.days()==null || d.days()<minDays || d.days()>maxDays ||
+                    d.quantity()==null) return false;
+            return d.quantity()==("外用".equals(route)?1:d.days()*times);
+        }
+    }
     public record DraftReview(PrescriptionDTO prescription,Decision decision) {}
 
     private Object context(CaseInput input,List<EvidenceCandidate> drugs) {
@@ -175,34 +184,64 @@ public class RxAssistant {
         var pool=retrieve(plan);
         var choices=ids.stream().distinct().map(id->pool.stream().filter(c->c.drug().drugId().equals(id))
                 .findFirst().orElseThrow(()->new RxFailure(422,"候选已变化，请重新推荐"))).toList();
-        var decisions=generate("根据病情、已确认诊断、病史、当前用药、过敏史和相互作用核对路径，从排序的备选中拟定单药演练草稿。仅返回一个对象的数组，drugId 为候选数字编号，assessment 用一句话说明针对本病例的选择依据，reviewPoints 用一句话说明相互作用核对结果、缺失信息及需医生核对事项。不能虚构相互作用、给出剂量或认定安全；资料不足可返回空数组。",
-                context(input,choices),Decision[].class);
+        var ranges=labelRanges(input,choices);
+        var decisions=generate("""
+            仅供虚构成人教学。根据确诊、症状、既往史、过敏史、当前用药和相互作用证据，从备选中起草单药方案。
+            返回单元素 JSON 数组。drugId 为数字，assessment 和 reviewPoints 分别用简短中文解释选择依据和需复核的风险。
+            不推断未记录的安全性，不在解释中写剂量。无法选择药品时返回空数组。
+            按选中 drugId 对应的 ranges 生成 dosage（原样使用 dose）、dailyCount（times 整数）、route（原样使用）、
+            days（根据病程和症状在 minDays 与 maxDays 内选择整数演练天数）、quantity（整数总量，口服按天数乘每日次数，
+            外用按一件演练包装）。范围只适用于本次模拟，不是实际医嘱。若无对应范围、患者不适用或有疑问，五项均返回 null。
+            """,java.util.Map.of("case",context(input,choices),"ranges",ranges),Decision[].class);
         require(decisions.size()==1,502,"草稿需包含一项选择");
         var decision=decisions.get(0);
         var drug=choices.stream().map(EvidenceCandidate::drug).filter(d->d.drugId()==decision.drugId())
                 .findFirst().orElseThrow(()->new RxFailure(502,"模型选择超出推荐范围"));
-        var items=List.of(suggested(input,drug));
+        var range=ranges.get(decision.drugId());
+        boolean verified=range!=null && range.accepts(decision);
+        var items=List.of(verified ? new PrescriptionItemDTO(drug.drugId(),drug.name(),decision.dosage(),
+                "每日 "+decision.dailyCount()+" 次",decision.route(),decision.days()+" 天",
+                java.math.BigDecimal.valueOf(decision.quantity()),drug.unit()) : pending(drug));
         var safety=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),items));
         require(safety.risk()==DrugRisk.PASS,422,"草稿未通过用药复查");
-        return new DraftReview(workflow.draft(plan,items,key),decision);
+        return new DraftReview(workflow.draft(plan,items,key),verified ? decision :
+                new Decision(decision.drugId(),decision.assessment(),decision.reviewPoints(),null,null,null,null,null));
     }
 
-    // Adult training cases only. Do not extrapolate to other strengths, sites or indications.
-    private PrescriptionItemDTO suggested(CaseInput input,DrugDTO drug) {
+    // Product strengths from TFDA 43. The short observation windows are simulation bounds only.
+    private java.util.Map<Long,LabelRange> labelRanges(CaseInput input,List<EvidenceCandidate> choices) {
+        var ranges=new java.util.HashMap<Long,LabelRange>();
+        if(training==null || !Boolean.getBoolean("rx.adultDemo"))return ranges;
         var c=input.clinical();
-        var dx=workflow.diagnosis(c.encounterId(),input.diagnosisId());
-        var text=c.chiefComplaint()+" "+c.presentIllness()+" "+c.physicalExamination();
-        if (training==null || !Boolean.getBoolean("rx.adultDemo") || !"B35.3".equals(dx.diagnosisCode()) ||
-                !text.matches("(?s).*(趾间|趾缝|脚趾之间).*") ||
-                text.matches("(?s).*(足底|脚底|足侧|儿童|孕|哺乳|婴幼|未成年).*")) return pending(drug);
-        String duration=switch(drug.drugCode()) {
-            case "TW-DHY00102252508" -> "4 周";
-            case "TW-DHY00104783903" -> "1 周";
-            default -> null;
-        };
-        if(duration==null)return pending(drug);
-        return new PrescriptionItemDTO(drug.drugId(),drug.name(),"薄涂患处","每日 2 次","外用",
-                duration,java.math.BigDecimal.ONE,drug.unit());
+        var dx=workflow.diagnosis(c.encounterId(),input.diagnosisId()).diagnosisCode();
+        var h=access.profile(access.read(c.encounterId()));
+        var text=c.chiefComplaint()+" "+c.presentIllness()+" "+c.physicalExamination()+" "+h.pastHistory();
+        if(text.matches("(?s).*(儿童|孕|哺乳|婴幼|未成年|肝病|肾病|肾功能|肝功能|高龄|老年).*")
+                || h.currentMedications()==null || !h.currentMedications().isEmpty())return ranges;
+        for(var choice:choices){
+            var drug=choice.drug();
+            LabelRange range=null;
+            if ("B35.3".equals(dx) && text.matches("(?s).*(趾间|趾缝|脚趾之间).*")
+                    && !text.matches("(?s).*(足底|脚底|足侧).*")) {
+                range=switch(drug.drugCode()){
+                    case "TW-DHY00102252508" -> new LabelRange("1%","薄涂患处","外用",2,28,28);
+                    case "TW-DHY00104783903" -> new LabelRange("1%","薄涂患处","外用",2,7,7);
+                    default -> null;
+                };
+            } else if (dx.startsWith("J30.")) {
+                range=switch(drug.drugCode()){
+                    case "TW-DHA05202800305","TW-DHY00104321306" -> new LabelRange("10 mg","1 片","口服",1,1,7);
+                    case "TW-DHY00105591604" -> new LabelRange("180 mg","1 片","口服",1,1,7);
+                    case "TW-DHY05106023302" -> new LabelRange("5 mg","1 片","口服（晚间）",1,1,7);
+                    default -> null;
+                };
+            } else if ("K59.0".equals(dx) && "TW-DHY01201109301".equals(drug.drugCode())
+                    && !text.matches("(?s).*(慢性|便血阳性|肠梗阻).*")) {
+                range=new LabelRange("5 mg","1 片","口服",1,1,3);
+            }
+            if(range!=null)ranges.put(drug.drugId(),range);
+        }
+        return ranges;
     }
 
     public PrescriptionDTO manual(Plan plan,List<Long> ids,String key) {
