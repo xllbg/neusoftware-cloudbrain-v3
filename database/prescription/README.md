@@ -58,7 +58,7 @@ Remove-Item Env:RX_IT
 
 ## 真实模型联调
 
-后端启用 mysql 配置，在启动进程里设置 AI_MODE=openai、AI_BASE_URL=https://api.deepseek.com、AI_MODEL=deepseek-chat 和 AI_API_KEY。密钥仅由环境注入。未启用真实模型时默认保留 mock 模式。切换模式需要重启后端。此分支调整了公共 AiConfig，合并前与公共模块维护组核对。
+后端启用 mysql 配置，在启动进程里设置 AI_MODE=openai、AI_BASE_URL=https://api.deepseek.com、AI_MODEL=deepseek-chat 和 AI_API_KEY。密钥仅由环境注入。未启用真实模型时默认保留 mock 模式。切换模式需要重启后端。原版 AiConfig 支持文本调用。确认保存需要公共维护人提供 ChatModel，当前仅独立预览额外提供该 Bean。
 
 - AI 辅助诊断将主诉、现病史、检查和病史资料发给模型，去掉就诊和患者编号。自由文本不会自动脱敏，只使用虚构资料。模型可能将缺失信息误解为阴性，必须由演示者核对依据。
 - 匹配药品按已确认的诊断编码和图谱规则检索。只有通过初筛的候选及证据路径才进入模型草稿请求。模型返回的药品编号、名称和单位必须与候选相符，组合需再通过审核。

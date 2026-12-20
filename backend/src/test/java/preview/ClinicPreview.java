@@ -10,6 +10,10 @@ import com.neuedu.cloudhospital.common.result.PageResult;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
@@ -28,6 +32,16 @@ public class ClinicPreview {
 
     static EncounterDTO visit(long id){if(id<7700||id>9999999999999L)throw new IllegalArgumentException();return new EncounterDTO(id,(id>=8700&&id<=8799)?102L:101L,201L,301L,501L,EncounterStatus.IN_PROGRESS);}
     static final HealthProfileDTO health=new HealthProfileDTO(101L,"无特殊病史",List.of(),List.of());
+    // Only the standalone preview provides a tool-capable model until joint integration.
+    @Bean
+    OpenAiChatModel previewChatModel(@Value("${hospital.ai.base-url}") String url,
+                                     @Value("${hospital.ai.api-key}") String key,
+                                     @Value("${hospital.ai.model}") String model) {
+        var api = OpenAiApi.builder().baseUrl(url).apiKey(key).build();
+        return OpenAiChatModel.builder().openAiApi(api)
+                .defaultOptions(OpenAiChatOptions.builder().model(model).build()).build();
+    }
+
     @Bean SecurityFilterChain loopback(HttpSecurity http) throws Exception {
         return http.csrf(c->c.disable()).sessionManagement(c->c.sessionCreationPolicy(
             org.springframework.security.config.http.SessionCreationPolicy.STATELESS))

@@ -74,7 +74,7 @@ git push -u origin HEAD
 - 保留同一个 Vue 应用和 /prescription/:encounterId 路由。导诊接诊后传实际就诊 ID。统一入口由共同部署的前端提供，/api 转发同一个 Spring Boot。18099 和 /new-case 只供本地演练。
 - 只改前端 modules/prescription、后端 modules/prescription、对应测试和 database/prescription。数据表用 rx_ 前缀。跨模块用 shared.api，不直读其他组表。医生身份由安全上下文取得。约定真实 EncounterApi、HealthProfileQueryApi、MedicalRecordQueryApi 和 ReceiptPort 实现后联测。公共幂等回执需要与写入同事务。
 - 现有 42 项 OpenAPI 之外，本组在 /api/v1/prescriptions 下扩展 POST /ai-recommendations、/ai-plan、/manual-drafts 和 GET /{id}/evidence、/{id}/revisions。前后端目前在本组内调用。三组评审后补 OpenAPI、生成产物和检查基线，再联合合并。pnpm check 通过只能说明现有契约产物同步。
-- 公共 AiConfig 的真实模型 Bean 变更需单独评审。联合环境还需确定药库导入、诊断目录、训练规则及用量开关。不要把演练开关直接带入正式环境。
+- 第一次联调沿用原版 AiConfig。独立预览通过测试类提供工具调用模型。第二次联调前由公共维护人提供共享 ChatModel，并移除预览专用 Bean，验证处方确认保存。联合环境还需确定药库导入、诊断目录、训练规则及用量开关。不要把演练开关直接带入正式环境。
 
 ## 联合接口回归
 

@@ -4,7 +4,7 @@
 
 默认 AI_MODE=mock，AiClient.chat 只返回离线提示，无需密钥，不实现问诊和工具逻辑。切换 AI_MODE=openai 后从环境读取 AI_BASE_URL、AI_MODEL、AI_API_KEY。默认协议为 OpenAI Chat Completions，基础地址填服务根地址，客户端追加 /v1/chat/completions。提供商路径不兼容时由公共维护人调整。模型必须支持工具调用，联调前用虚构输入验证。禁止在前端、提示词、日志和 Git 保存密钥。
 
-本分支的 AiConfig 在 openai 模式下提供共享的 OpenAiChatModel，AiClient 复用该实例。合并前请公共维护人核对该配置，避免重复注册模型。业务组按请求绑定本组工具。不得通过拼接模型输出伪造工具执行成功。模型返回的参数须视为不可信输入。
+当前 AiClient 是文本示例。实现工具时由公共维护人将 AiConfig 中的 OpenAiChatModel 提取为可复用 Bean，业务组使用 Spring AI 的 ChatClient 按请求绑定本组工具。不得通过拼接模型输出伪造工具执行成功。模型返回的参数须视为不可信输入。
 
 ## 工具契约
 
