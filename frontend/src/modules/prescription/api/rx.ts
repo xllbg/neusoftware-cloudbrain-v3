@@ -26,6 +26,7 @@ async function list<T>(url:string, encounterId:string){
 export type Trace = {risk:Check['risk']; paths:{risk:Check['risk']; nodes:string[]; reason:string; source:string}[]}
 export type Revision = {action:string; prescription:PrescriptionDTO; evidence:Trace}
 type CaseInput={clinical:ClinicalInfoDTO;diagnosisId:string;drugIds?:string[]}
+export type Usage={source:string;doses:string[];route:string;counts:number[];minDays:number;maxDays:number}
 export type Review={assessment:string;reviewPoints:string;days?:number|null;route?:string|null}
 export const rx={
   summary:(id:string)=>call<Model['TriageSummaryDTO']>('/triage/encounters/'+id+'/summary'),
@@ -34,7 +35,7 @@ export const rx={
   record:(id:string)=>call<Model['RecordResult']>('/records/'+id),
   manual:(body:{encounterId:string;diagnosisId:string;drugIds:string[]},key:string)=>call<PrescriptionDTO>(base+'/manual-drafts','POST',body,key),
   rank:(body:CaseInput)=>call<Match[]>(base+'/ai-recommendations','POST',body),
-  compose:(body:CaseInput,key:string)=>call<{prescription:PrescriptionDTO;decision:Review|null}>(base+'/ai-plan','POST',body,key),
+  compose:(body:CaseInput,key:string)=>call<{prescription:PrescriptionDTO;decision:Review|null;usage?:Usage}>(base+'/ai-plan','POST',body,key),
   evidence:(id:string,version:number)=>call<Trace>(base+'/'+id+'/evidence?version='+version),
   history:(id:string)=>call<Revision[]>(base+'/'+id+'/revisions'),
   encounter:(id:string)=>call<EncounterDTO>('/encounters/'+id),

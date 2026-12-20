@@ -51,11 +51,17 @@ public class RxAssistant {
     }
 
     private TrainingIndex training;
+    private Map<String,UsageReference> references=Map.of();
 
     @org.springframework.beans.factory.annotation.Autowired
     void configureTraining(@org.springframework.beans.factory.annotation.Value("${rx.training-rules:}") String path)
             throws java.io.IOException {
-        if (!path.isBlank()) training = new TrainingIndex(java.nio.file.Path.of(path));
+        if(path.isBlank())return;
+        var rules=java.nio.file.Path.of(path);
+        training=new TrainingIndex(rules);
+        var file=rules.resolveSibling("adult-usage.json");
+        if(java.nio.file.Files.isRegularFile(file))
+            references=json.readValue(file.toFile(),new com.fasterxml.jackson.core.type.TypeReference<Map<String,UsageReference>>(){});
     }
 
     private ChatModel model() {
@@ -154,15 +160,26 @@ public class RxAssistant {
     public record Ranking(long drugId,@NotBlank String reason) {}
     public record Decision(long drugId,@NotBlank String assessment,@NotBlank String reviewPoints,
                            String dosage, Integer dailyCount, String route, Integer days, Integer quantity) {}
-    record LabelRange(String strength, String dose, String route, int times, int minDays, int maxDays) {
-        boolean accepts(Decision d) {
-            if(!dose.equals(d.dosage()) || !route.equals(d.route()) || d.dailyCount()==null ||
-                    d.dailyCount()!=times || d.days()==null || d.days()<minDays || d.days()>maxDays ||
-                    d.quantity()==null) return false;
-            return d.quantity()==("外用".equals(route)?1:d.days()*times);
+    record UsageReference(String source,String reference,List<String> doses,String route,List<Integer> counts,
+                          int minDays,int maxDays,List<String> diagnoses) {
+        private static final String PENDING="待医生核定";
+        PrescriptionItemDTO resolve(DrugDTO drug,Decision d){
+            String dose=d.dosage()==null?"":d.dosage().replaceAll("\\s+","");
+            String amount=doses.stream().filter(x->x.replace(" ","").equals(dose)).findFirst().orElse(PENDING);
+            boolean count=d.dailyCount()!=null && counts.contains(d.dailyCount());
+            boolean single=count && d.dailyCount()==0;
+            boolean duration=d.days()!=null && d.days()>=minDays && d.days()<=maxDays;
+            String frequency=!count?PENDING:single?"仅一次":"每日 "+d.dailyCount()+" 次";
+            String course=single?"本次发作":duration?d.days()+" 天":PENDING;
+            String via=route.equals(d.route())?route:PENDING;
+            // All current references are per tablet or per topical package.
+            boolean complete=!amount.equals(PENDING)&&count&&(single||duration)&&!via.equals(PENDING);
+            int units=complete && !single && !"外用".equals(via)?d.dailyCount()*d.days():1;
+            return new PrescriptionItemDTO(drug.drugId(),drug.name(),amount,frequency,via,course,
+                    java.math.BigDecimal.valueOf(units),drug.unit());
         }
     }
-    public record DraftReview(PrescriptionDTO prescription,Decision decision) {}
+    public record DraftReview(PrescriptionDTO prescription,Decision decision,UsageReference usage) {}
 
     private Object context(CaseInput input,List<EvidenceCandidate> drugs) {
         var c=input.clinical();
@@ -259,7 +276,7 @@ public class RxAssistant {
         require(ids!=null&&!ids.isEmpty()&&ids.size()<=12,422,"请先获取推荐药品");
         access.read(plan.encounterId());
         var previous=RxAccess.needed(access.receipts()).replay(access.doctor().userId(),"draftPrescription",key,plan,PrescriptionDTO.class);
-        if(previous.isPresent()) return new DraftReview(previous.get(),null);
+        if(previous.isPresent()) return new DraftReview(previous.get(),null,null);
         var pool=retrieve(plan);
         var choices=ids.stream().distinct().map(id->pool.stream().filter(c->c.drug().drugId().equals(id))
                 .findFirst().orElseThrow(()->new RxFailure(422,"候选已变化，请重新推荐"))).toList();
@@ -268,57 +285,38 @@ public class RxAssistant {
             仅供虚构成人教学。根据确诊、症状、既往史、过敏史、当前用药和相互作用证据，从备选中起草单药方案。
             返回单元素 JSON 数组。drugId 为数字，assessment 和 reviewPoints 分别用简短中文解释选择依据和需复核的风险。
             不推断未记录的安全性，不在解释中写剂量。无法选择药品时返回空数组。
-            按选中 drugId 对应的 ranges 生成 dosage（原样使用 dose）、dailyCount（times 整数）、route（原样使用）、
-            days（根据病程和症状在 minDays 与 maxDays 内选择整数演练天数）、quantity（整数总量，口服按天数乘每日次数，
-            外用按一件演练包装）。范围只适用于本次模拟，不是实际医嘱。若无对应范围、患者不适用或有疑问，五项均返回 null。
+            读取所选 drugId 的 ranges 中的用法资料。结合症状和用药史判断是否适用，选择 dosage（doses 中一项）、
+            route（原样）、dailyCount（counts 中一个整数，0 标记仅单次使用）、days（在 minDays 与 maxDays 内选择演练天数）。
+            单次使用时 days=1，不安排额外剂次。不要用每日固定疗程替代按需用药。quantity 返回 null，交由系统计算。
+            没有资料或有风险时四项均为 null，个别字段缺乏依据时仅该项为 null。注意事项指出需核实的信息。
             """,java.util.Map.of("case",context(input,choices),"ranges",ranges),Decision[].class);
         require(decisions.size()==1,502,"草稿需包含一项选择");
         var decision=decisions.get(0);
         var drug=choices.stream().map(EvidenceCandidate::drug).filter(d->d.drugId()==decision.drugId())
                 .findFirst().orElseThrow(()->new RxFailure(502,"模型选择超出推荐范围"));
-        var range=ranges.get(decision.drugId());
-        boolean verified=range!=null && range.accepts(decision);
-        var items=List.of(verified ? new PrescriptionItemDTO(drug.drugId(),drug.name(),decision.dosage(),
-                "每日 "+decision.dailyCount()+" 次",decision.route(),decision.days()+" 天",
-                java.math.BigDecimal.valueOf(decision.quantity()),drug.unit()) : pending(drug));
+        var ref=ranges.get(decision.drugId());
+        var items=List.of(ref==null?pending(drug):ref.resolve(drug,decision));
         var safety=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),items));
         require(safety.risk()==DrugRisk.PASS,422,"草稿未通过用药复查");
-        return new DraftReview(workflow.draft(plan,items,key),verified ? decision :
-                new Decision(decision.drugId(),decision.assessment(),decision.reviewPoints(),null,null,null,null,null));
+        var explanation=new Decision(decision.drugId(),decision.assessment(),decision.reviewPoints(),null,null,null,null,null);
+        return new DraftReview(workflow.draft(plan,items,key),explanation,ref);
     }
 
-    // Product strengths from TFDA 43. The short observation windows are simulation bounds only.
-    private java.util.Map<Long,LabelRange> labelRanges(CaseInput input,List<EvidenceCandidate> choices) {
-        var ranges=new java.util.HashMap<Long,LabelRange>();
+    private Map<Long,UsageReference> labelRanges(CaseInput input,List<EvidenceCandidate> choices) {
+        var ranges=new HashMap<Long,UsageReference>();
         if(training==null || !Boolean.getBoolean("rx.adultDemo"))return ranges;
         var c=input.clinical();
         var dx=workflow.diagnosis(c.encounterId(),input.diagnosisId()).diagnosisCode();
         var h=access.profile(access.read(c.encounterId()));
-        var text=c.chiefComplaint()+" "+c.presentIllness()+" "+c.physicalExamination()+" "+h.pastHistory();
+        var text=c.chiefComplaint()+" "+c.presentIllness()+" "+c.physicalExamination()+" "+c.treatmentHistory()+" "+h.pastHistory();
         if(text.matches("(?s).*(儿童|孕|哺乳|婴幼|未成年|肝病|肾病|肾功能|肝功能|高龄|老年).*")
                 || h.currentMedications()==null || !h.currentMedications().isEmpty())return ranges;
+        if("B35.3".equals(dx)&&(!text.matches("(?s).*(趾间|趾缝|脚趾之间).*")||text.matches("(?s).*(足底|脚底|足侧).*")))return ranges;
+        if("K59.0".equals(dx)&&text.matches("(?s).*(慢性|便血阳性|肠梗阻).*"))return ranges;
         for(var choice:choices){
             var drug=choice.drug();
-            LabelRange range=null;
-            if ("B35.3".equals(dx) && text.matches("(?s).*(趾间|趾缝|脚趾之间).*")
-                    && !text.matches("(?s).*(足底|脚底|足侧).*")) {
-                range=switch(drug.drugCode()){
-                    case "TW-DHY00102252508" -> new LabelRange("1%","薄涂患处","外用",2,28,28);
-                    case "TW-DHY00104783903" -> new LabelRange("1%","薄涂患处","外用",2,7,7);
-                    default -> null;
-                };
-            } else if (dx.startsWith("J30.")) {
-                range=switch(drug.drugCode()){
-                    case "TW-DHA05202800305","TW-DHY00104321306" -> new LabelRange("10 mg","1 片","口服",1,1,7);
-                    case "TW-DHY00105591604" -> new LabelRange("180 mg","1 片","口服",1,1,7);
-                    case "TW-DHY05106023302" -> new LabelRange("5 mg","1 片","口服（晚间）",1,1,7);
-                    default -> null;
-                };
-            } else if ("K59.0".equals(dx) && "TW-DHY01201109301".equals(drug.drugCode())
-                    && !text.matches("(?s).*(慢性|便血阳性|肠梗阻).*")) {
-                range=new LabelRange("5 mg","1 片","口服",1,1,3);
-            }
-            if(range!=null)ranges.put(drug.drugId(),range);
+            var ref=references.get(drug.drugCode());
+            if(ref!=null && (ref.diagnoses().isEmpty() || ref.diagnoses().contains(dx)))ranges.put(drug.drugId(),ref);
         }
         return ranges;
     }

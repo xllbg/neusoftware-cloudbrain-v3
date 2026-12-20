@@ -41,7 +41,14 @@ catalog.jsonl 保留许可证、原商品名、英文成分、成分代码和适
 - https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=7d5dd009-c371-43c2-b42d-1b5c7dd09a4d
 
 ### 紧张型头痛演练
-新库由 seed.py 导入。已有 rx_preview 演练库运行 training/add_g442.sql 后重启预览。该脚本保留已存在的规则。G44.2 独立匹配两个已有说明书含头痛的产品，急性期候选依据见 [NICE CG150](https://www.nice.org.uk/guidance/cg150/chapter/Recommendations)。仅供演练，不自动生成该场景的剂量。R53 无对应规则时明确提示未覆盖。请勿将症状编码替换为其他诊断来绕过筛选。
+新库由 seed.py 导入。已有 rx_preview 演练库运行 training/add_g442.sql 后重启预览。该脚本保留已存在的规则。G44.2 独立匹配两个已有说明书含头痛的产品，急性期候选依据见 [NICE CG150](https://www.nice.org.uk/guidance/cg150/chapter/Recommendations)。仅限单次成人虚构演练。R53 无对应规则时明确提示未覆盖。请勿将症状编码替换为其他诊断来绕过筛选。
 
 ### 本地说明书补充检索
 独立预览启用 rx.training-rules 时，若编码没有候选且名称与编码都不在训练目录，使用同目录 catalog.jsonl 中的说明书适应证。只识别简单列举和指定的止痛说明格式，按完整词及疼痛用字变体匹配。用虚构牙痛病例验证，检查证据中出现“说明书适应证”。仍需数据库启用药品、通过风险核对及医生审核。此处未验证目录外诊断的编码与名称是否一致，需医生核对。不得将命中视作临床适用性证明。
+
+
+### AI 草稿用法核定
+
+adult-usage.json 按产品编号维护 14 个成人演练参考。原 7 个产品沿用前述参考，另 4 个来自 TFDA 37 数据中同一产品的用法用量字段。其余 3 个为同成分同规格国外参考，见 [Imigran 说明书 4.2](https://www.medicines.org.uk/emc/medicine/751/spc)、[NHS 成人对乙酰氨基酚](https://www.nhs.uk/medicines/paracetamol-for-adults/) 与 [NHS 成人布洛芬](https://www.nhs.uk/medicines/ibuprofen-for-adults/)。资料不等同于当地具体产品完整说明书。演练天数和单次发作窗口是软件模拟边界，不代表临床疗程。counts 中 0 表示仅单次，不安排重复剂次。
+
+AI 按资料选择方案。服务端逐项复核并计算总量，不接受模型自报总量。当前规则只适用每次一片或单件外用包装。未核定字段保留待核定状态，医生完整核对后再复查保存。该功能只在独立成人预览启用，不作为真实患者用药指导。

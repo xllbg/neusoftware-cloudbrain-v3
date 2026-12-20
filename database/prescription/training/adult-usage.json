@@ -1,0 +1,226 @@
+{
+  "TW-DHY00102252508": {
+    "source": "DailyMed · 同成分参考",
+    "reference": "1% 趾间足癣，外用，单包装为演练估算",
+    "doses": [
+      "薄涂患处"
+    ],
+    "route": "外用",
+    "counts": [
+      2
+    ],
+    "minDays": 28,
+    "maxDays": 28,
+    "diagnoses": [
+      "B35.3"
+    ]
+  },
+  "TW-DHY00104783903": {
+    "source": "DailyMed · 同成分参考",
+    "reference": "1% 趾间足癣，外用，单包装为演练估算",
+    "doses": [
+      "薄涂患处"
+    ],
+    "route": "外用",
+    "counts": [
+      2
+    ],
+    "minDays": 7,
+    "maxDays": 7,
+    "diagnoses": [
+      "B35.3"
+    ]
+  },
+  "TW-DHA05202800305": {
+    "source": "DailyMed · 同成分参考",
+    "reference": "10 mg 成人鼻炎演练",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服",
+    "counts": [
+      1
+    ],
+    "minDays": 1,
+    "maxDays": 7,
+    "diagnoses": [
+      "J30.1",
+      "J30.2",
+      "J30.4"
+    ]
+  },
+  "TW-DHY00104321306": {
+    "source": "DailyMed · 同成分参考",
+    "reference": "10 mg 成人鼻炎演练",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服",
+    "counts": [
+      1
+    ],
+    "minDays": 1,
+    "maxDays": 7,
+    "diagnoses": [
+      "J30.1",
+      "J30.2",
+      "J30.4"
+    ]
+  },
+  "TW-DHY00105591604": {
+    "source": "DailyMed · 同成分参考",
+    "reference": "180 mg 成人鼻炎演练",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服",
+    "counts": [
+      1
+    ],
+    "minDays": 1,
+    "maxDays": 7,
+    "diagnoses": [
+      "J30.1",
+      "J30.2",
+      "J30.4"
+    ]
+  },
+  "TW-DHY05106023302": {
+    "source": "DailyMed · 同成分参考",
+    "reference": "5 mg 成人鼻炎演练",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服（晚间）",
+    "counts": [
+      1
+    ],
+    "minDays": 1,
+    "maxDays": 7,
+    "diagnoses": [
+      "J30.1",
+      "J30.2",
+      "J30.4"
+    ]
+  },
+  "TW-DHY01201109301": {
+    "source": "DailyMed · 同成分参考",
+    "reference": "5 mg，仅限短期便秘演练",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服",
+    "counts": [
+      1
+    ],
+    "minDays": 1,
+    "maxDays": 3,
+    "diagnoses": [
+      "K59.0"
+    ]
+  },
+  "TW-DHA00202438009": {
+    "source": "Imigran 50 mg · 英国说明书 4.2",
+    "reference": "仅确认的偏头痛急性发作，口服片剂。限本次首次单次给药演练，不包含重复给药或预防。需核对心血管病史和相互作用。",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服",
+    "counts": [
+      0
+    ],
+    "minDays": 1,
+    "maxDays": 1,
+    "diagnoses": [
+      "G43.0",
+      "G43.1",
+      "G43.9"
+    ]
+  },
+  "TW-DHY05106239400": {
+    "source": "NHS · 成人口服片剂参考",
+    "reference": "对乙酰氨基酚 500 mg，限本次急性疼痛单次演练，取参考范围低端，不安排重复用药。",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服",
+    "counts": [
+      0
+    ],
+    "minDays": 1,
+    "maxDays": 1,
+    "diagnoses": []
+  },
+  "TW-DHY00103966207": {
+    "source": "NHS · 成人口服片剂参考",
+    "reference": "布洛芬 200 mg，限本次急性疼痛单次演练，取参考范围低端，不安排重复用药。",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服",
+    "counts": [
+      0
+    ],
+    "minDays": 1,
+    "maxDays": 1,
+    "diagnoses": []
+  },
+  "TW-DHY00100566501": {
+    "source": "TFDA · 产品用法用量",
+    "reference": "一天3至4次。成人每次1錠，12歲以上適用成人 劑量；6歲以上未滿12歲，每次1/2錠；3歲以上未滿6歲， 每次1/4錠。3歲以下之嬰幼兒，請洽醫師診治。",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服",
+    "counts": [
+      3,
+      4
+    ],
+    "minDays": 1,
+    "maxDays": 3,
+    "diagnoses": []
+  },
+  "TW-DHY00102214103": {
+    "source": "TFDA · 产品用法用量",
+    "reference": "一天3至4次，或需要時服用；成人每次1錠，3歲以上(含)適用成人劑量；3歲以下之嬰幼兒，請洽醫師診治，不宜自行使用。",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服",
+    "counts": [
+      3,
+      4
+    ],
+    "minDays": 1,
+    "maxDays": 3,
+    "diagnoses": []
+  },
+  "TW-DHY00100755201": {
+    "source": "TFDA · 产品用法用量",
+    "reference": "成人每天二次，早晚各一錠。",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服（早晚）",
+    "counts": [
+      2
+    ],
+    "minDays": 1,
+    "maxDays": 3,
+    "diagnoses": []
+  },
+  "TW-DHY00104329001": {
+    "source": "TFDA · 产品用法用量",
+    "reference": "一日1次, 於睡前(或空腹時)服用。成人1次1-2錠, 12歲以上適用成人劑量; 6歲以上未滿12歲, 1次1/2-1錠; 3歲以上未滿6歲, 1次1/4-1/2錠; 3歲以下之嬰幼兒, 請洽醫師診治, 不宜自行使用。初次應使用最小劑量, 再視通便情況增減用量。",
+    "doses": [
+      "1 片"
+    ],
+    "route": "口服（睡前）",
+    "counts": [
+      1
+    ],
+    "minDays": 1,
+    "maxDays": 3,
+    "diagnoses": []
+  }
+}

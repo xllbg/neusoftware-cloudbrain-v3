@@ -42,6 +42,26 @@ async function lookupSpecification(item:PrescriptionItemDTO){
 const expanded=ref<string>()
 const quantityPattern=/^\d{1,9}(\.\d{1,3})?$/
 const validQuantity=(value:string)=>quantityPattern.test(value)&&Number(value)>0
+const manualTotals=new WeakSet<PrescriptionItemDTO>()
+function updateUsage(row:PrescriptionItemDTO,field:string){
+  check.value=undefined
+  if(field==='quantity'){
+    if(row.quantity)manualTotals.add(row)
+    else manualTotals.delete(row)
+    return
+  }
+  if(manualTotals.has(row)||!['片','粒'].includes(row.unit)||field==='route')return
+  const dose=row.dosage.match(/^(\d+(?:\.\d{1,3})?)\s*(片|粒)$/)
+  const freq=row.frequency.match(/^每[天日]\s*(\d+)\s*次$/)
+  const days=row.duration.match(/^(\d+)\s*[天日]$/)
+  if(dose&&dose[2]===row.unit&&row.frequency==='仅一次'){
+    row.quantity=validQuantity(dose[1])?dose[1]:''
+    return
+  }
+  if(!dose||dose[2]!==row.unit||!freq||!days){row.quantity='';return}
+  const total=Math.round(Number(dose[1])*1000)*Number(freq[1])*Number(days[1])/1000
+  row.quantity=validQuantity(String(total))?String(total):''
+}
 const totals=computed(()=>{
   const groups=new Map<string,number>()
   for(const {unit,quantity} of lines.value){
@@ -64,7 +84,7 @@ const editing=computed(()=>active.value && order.value?.status==='DRAFT')
 function editable(items:PrescriptionItemDTO[]){
   return items.map(item=>{
     const row={...item}
-    if(row.dosage==='待医生核定')row.quantity=''
+    if(fields.some(f=>row[f]==='待医生核定'))row.quantity=''
     for(const f of fields)if(row[f]==='待医生核定')row[f]=''
     return row
   })
@@ -92,6 +112,7 @@ async function run(action:()=>Promise<void>) {
   }finally{busy.value=false}
 }
 function choose(o?:PrescriptionDTO){
+  usage.value=undefined
   decision.value=null
   if(o && o.encounterId!==id) throw Error('处方与就诊不匹配')
   candidates.value=[]
@@ -99,6 +120,7 @@ function choose(o?:PrescriptionDTO){
   focusName.value=""
   order.value=o
   lines.value=editable(o?.items??[])
+  if(o?.status==='DRAFT')expanded.value=lines.value.find(row=>fields.some(f=>!row[f]))?.drugId
   check.value=undefined
   results.value=[]
   if(o){
@@ -145,11 +167,14 @@ function selectDx(value:string) {
   candidates.value=[]
   choose(orders.value.find(x=>x.diagnosisId===value && x.status==='DRAFT'))
 }
+const editDx=ref<number>()
+const manualOpen=ref(false)
 const checkedDx=ref<number[]>([])
 const drafts=reactive<Record<number,{diagnosisName:string;diagnosisCode:string}>>({})
 function toggleDx(i:number,s:Suggestion){
   if(checkedDx.value.includes(i)){
     checkedDx.value=checkedDx.value.filter(x=>x!==i)
+    if(editDx.value===i)editDx.value=undefined
     delete drafts[i]
   }else{
     drafts[i]={diagnosisName:s.diagnosisName,diagnosisCode:s.diagnosisCode||''}
@@ -162,7 +187,7 @@ function renameDx(i:number,name:string){
   const original=suggestions.value[i]
   row.diagnosisCode=name===original?.diagnosisName?original.diagnosisCode||'':directory.find(r=>r.slice(1).includes(name))?.[0]||''
 }
-watch(suggestions,()=>checkedDx.value=[])
+watch(suggestions,()=>{checkedDx.value=[];editDx.value=undefined})
 // The standalone preview can supply a newer copy of the training directory.
 const directory=training?catalog:knownDiagnoses
 let autoCode=''
@@ -190,6 +215,7 @@ function approve(){
     }
     selectDx(added[0].diagnosisId)
     suggestions.value=[]
+    manualOpen.value=false
     diagnosis.diagnosisCode='';diagnosis.diagnosisName=''
   })
 }
@@ -212,6 +238,17 @@ async function manualDraft(){
   expanded.value=o.items[0]?.drugId
 }
 const phase=ref('')
+const usage=ref<import('../api/rx').Usage>()
+function suggestionsFor(row:PrescriptionItemDTO,field:string){
+  const ref=usage.value
+  if(!ref||row.drugId!==order.value?.items[0]?.drugId)return []
+  if(field==='dosage')return ref.doses
+  if(field==='frequency')return ref.counts.map(n=>n===0?'仅一次':'每日 '+n+' 次')
+  if(field==='route')return [ref.route]
+  if(field==='duration')return ref.counts[0]===0?['本次发作']:
+    Array.from({length:ref.maxDays-ref.minDays+1},(_,i)=>(ref.minDays+i)+' 天')
+  return []
+}
 const decision=ref<import('../api/rx').Review|null>(null)
 const dxName=computed(()=>dxList.value.find(d=>d.diagnosisId===dxId.value)?.diagnosisName)
 const ready=computed(()=>!!(dxId.value&&info.chiefComplaint.trim()&&info.presentIllness.trim()))
@@ -229,6 +266,7 @@ async function compose(){
     const result=await once(['ai-plan',body],k=>rx.compose(body,k))
     replace(result.prescription)
     decision.value=result.decision
+    usage.value=result.usage
   }finally{phase.value=''}
 }
 const plan=()=>({encounterId:id,diagnosisId:dxId.value})
@@ -292,15 +330,22 @@ function save(){
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
             <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=await rx.suggest(info);if(!suggestions.length) empty('暂无建议')})">AI 辅助诊断</button>
             <div v-for="(s,i) in suggestions" :key="i" class="dx-pick">
-              <label><input type="checkbox" :checked="checkedDx.includes(i)" @change="toggleDx(i,s)"><b>{{s.diagnosisName}} <small class="dx-code">{{s.diagnosisCode}}</small></b></label>
+              <div class="dx-top">
+                <label><input type="checkbox" :checked="checkedDx.includes(i)" @change="toggleDx(i,s)">
+                  <b>{{checkedDx.includes(i)?drafts[i].diagnosisName:s.diagnosisName}}
+                    <small class="dx-code">{{checkedDx.includes(i)?drafts[i].diagnosisCode:s.diagnosisCode}}</small>
+                  </b>
+                </label>
+                <button type="button" v-if="checkedDx.includes(i)" :aria-expanded="editDx===i" @click="editDx=editDx===i?undefined:i">{{editDx===i?'收起':'编辑'}}</button>
+              </div>
               <div>{{s.reason}}</div>
-              <div v-if="checkedDx.includes(i)" class="dx-fields">
+              <div v-if="editDx===i&&checkedDx.includes(i)" class="dx-fields">
                 <label>诊断名称<input list="dx-names" :value="drafts[i].diagnosisName" @change="renameDx(i,($event.target as HTMLInputElement).value.trim())"></label>
                 <label class="dx-code">诊断编码<input v-model.trim="drafts[i].diagnosisCode"></label>
               </div>
             </div>
-            <h3 class="manual-title">{{checkedDx.length?'另加诊断':'手动添加诊断'}}</h3>
-            <div class="dx-fields">
+            <button type="button" class="manual-title" :aria-expanded="manualOpen" @click="manualOpen=!manualOpen">{{manualOpen?'收起':manualStarted?'编辑 · '+diagnosis.diagnosisName+' '+diagnosis.diagnosisCode:'＋ 添加诊断'}}</button>
+            <div v-show="manualOpen" class="dx-fields">
               <label>诊断名称<input list="dx-names" v-model.trim="diagnosis.diagnosisName"></label>
               <datalist id="dx-names"><option v-for="row in directory" :key="row[0]" :value="row[1]"/></datalist>
               <label class="dx-code">诊断编码<input v-model.trim="diagnosis.diagnosisCode"></label>
@@ -367,7 +412,11 @@ function save(){
                     <td colspan="5" class="editor">
                       <div class="inputs">
                         <label v-for="f in fields" :key="f">{{names[f]}}{{f==='quantity'?'（'+line.unit+'）':''}}
-                          <input v-model.trim="line[f]" @input="check=undefined">
+                          <input v-model.trim="line[f]" :list="suggestionsFor(line,f).length?'ref-'+f:f==='frequency'||f==='route'?'usage-'+f:undefined"
+                            @input="updateUsage(line,f)">
+                          <datalist v-if="suggestionsFor(line,f).length" :id="'ref-'+f">
+                            <option v-for="v in suggestionsFor(line,f)" :key="v" :value="v"/>
+                          </datalist>
                         </label>
                       </div>
                     </td>
@@ -376,7 +425,9 @@ function save(){
               </table>
               <p v-if="!lines.length">暂无药品</p>
             </div>
-            <p class="pick-note" v-if="training&&decision&&!dirty">{{decision.days?'AI 用法建议 · 仅供成人演练，需医生核定':'暂无可核对的用量建议，请手动填写'}}{{decision.route==='外用'?' · 总量按一件包装估算':''}}</p>
+            <datalist id="usage-frequency"><option v-for="v in ['每日 1 次','每日 2 次','每日 3 次','按需']" :key="v">{{v}}</option></datalist>
+            <datalist id="usage-route"><option>口服</option><option>外用</option><option>滴眼</option><option>鼻用</option></datalist>
+            <p class="pick-note" v-if="training&&decision&&usage&&!dirty">{{incomplete?'用法参考':'AI 用法建议'}} · {{usage.source}} · 请核定{{lines[0]?.route==='外用'?' · 总量按一件包装估算':''}}</p>
             <div class="totals"><span>合计 <strong>{{lines.length}}</strong> 种药品</span><b>{{training&&incomplete?'用量待核定':totals}}</b></div>
             <p v-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
           </template>
@@ -413,6 +464,10 @@ function save(){
 </template>
 
 <style scoped>
+.dx-top{display:flex;align-items:center;justify-content:space-between}
+.dx-top button{background:transparent;border:0;color:#1762bf;padding:2px 6px;min-height:0}
+.dx-pick .dx-fields{margin-top:8px}
+.rx48 .columns>.card:first-child .dx-pick .dx-fields label{display:block;white-space:nowrap}
 .dx-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(100px,1fr);gap:12px}
 .dx-fields label{min-width:0}
 .dx-code,.dx-code input{color:#59708b;font-weight:400}
