@@ -46,7 +46,7 @@ public class RxWorkflow {
     public SafetyResult check(Check req) {
         var visit=access.read(req.encounterId());
         var dx=diagnosis(req.encounterId(),req.diagnosisId());
-        return review.review(dx.diagnosisCode(),access.profile(visit),req.items());
+        return review.review(dx,access.profile(visit),req.items());
     }
 
     private <T> T once(String op,String key,Object req,Class<T> type,Supplier<T> write) {
@@ -117,7 +117,7 @@ public class RxWorkflow {
     private ReviewEvidence evidenceFor(PrescriptionDTO rx) {
         var dx=diagnosis(rx.encounterId(),rx.diagnosisId());
         var profile=access.profile(access.read(rx.encounterId()));
-        return review.explain(dx.diagnosisCode(),profile,rx.items());
+        return review.explain(dx,profile,rx.items());
     }
 
     @Transactional(readOnly=true)

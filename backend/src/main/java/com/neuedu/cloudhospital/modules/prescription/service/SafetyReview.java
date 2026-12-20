@@ -15,27 +15,43 @@ import static com.neuedu.cloudhospital.modules.prescription.enums.DrugRisk.*;
 @Profile({"mysql","prod"})
 public class SafetyReview {
     private final RxMapper db;
+    private LabelIndex labels;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureLabels(@org.springframework.beans.factory.annotation.Value("${rx.training-rules:}") String path)
+            throws java.io.IOException {
+        if(!path.isBlank())labels=new LabelIndex(java.nio.file.Path.of(path));
+    }
+
+    public Map<String,String> labels(DiagnosisDTO dx){
+        return labels==null?Map.of():labels.lookup(dx.diagnosisCode(),dx.diagnosisName());
+    }
+
     public SafetyReview(RxMapper db) { this.db=db; }
 
-    public SafetyResult review(String diagnosis, HealthProfileDTO profile, List<PrescriptionItemDTO> lines) {
+    public SafetyResult review(DiagnosisDTO diagnosis, HealthProfileDTO profile, List<PrescriptionItemDTO> lines) {
         return explain(diagnosis,profile,lines).result();
     }
 
-    public ReviewEvidence explain(String diagnosis, HealthProfileDTO profile, List<PrescriptionItemDTO> lines) {
+    public ReviewEvidence explain(DiagnosisDTO diagnosis, HealthProfileDTO profile, List<PrescriptionItemDTO> lines) {
         var graph=new Query(profile);
         for (var line:lines) {
             Drug drug=db.drug(line.drugId());
             if (drug==null || !drug.name().equals(line.drugName()) || !drug.unit().equals(line.unit())) {
                 graph.add(UNKNOWN,"药品库不匹配","目录",String.valueOf(line.drugId()));
-            } else graph.visit(diagnosis,drug);
+            } else graph.visit(diagnosis.diagnosisCode(),drug,labels(diagnosis));
         }
         if(lines.isEmpty()) graph.add(UNKNOWN,"处方为空","处方","明细");
         return graph.result();
     }
 
     public ReviewEvidence retrieve(String diagnosis,HealthProfileDTO profile,Drug drug) {
+        return retrieve(diagnosis,profile,drug,Map.of());
+    }
+
+    public ReviewEvidence retrieve(String diagnosis,HealthProfileDTO profile,Drug drug,Map<String,String> proof) {
         var query=new Query(profile);
-        query.visit(diagnosis,drug);
+        query.visit(diagnosis,drug,proof);
         return query.result();
     }
 
@@ -74,8 +90,10 @@ public class SafetyReview {
             return ingredients.computeIfAbsent(drug.id(),db::ingredients);
         }
 
-        void visit(String dx,Drug drug) {
+        void visit(String dx,Drug drug,Map<String,String> proof) {
             var indication=db.indication(dx,drug.id());
+            if(indication==null && proof.containsKey(drug.drugCode()))
+                indication=new Rule(PASS,"说明书适应证："+proof.get(drug.drugCode()));
             add(indication==null?UNKNOWN:indication.risk(),indication==null?"未覆盖该诊断":indication.reason(),
                 drug.sourceVersion(),dx,drug.name());
             for(var edge:edges(drug)) {

@@ -119,14 +119,17 @@ public class RxAssistant {
         var profile=access.profile(access.read(req.encounterId()));
         var accepted=new ArrayList<EvidenceCandidate>();
         var indexed=db.candidates(dx.diagnosisCode());
+        var proof=indexed.isEmpty()?review.labels(dx):java.util.Map.<String,String>of();
+        if(!proof.isEmpty())indexed=proof.keySet().stream().flatMap(code->db.exact(code).stream())
+                .filter(d->proof.containsKey(d.drugCode())).toList();
         String label=dx.diagnosisName()+"（"+dx.diagnosisCode()+"）";
-        if(explain) require(!indexed.isEmpty(),422,"药库暂未收录"+label+"的用药规则，本次未调用 AI 推荐");
+        if(explain) require(!indexed.isEmpty(),422,"药库和说明书中未找到可核实的"+label+"用药依据，本次未推荐药品");
         boolean matched=false;
         for(var d:indexed) {
-            if (d.drugCode().startsWith("TW-") && (training==null ||
+            if (!proof.containsKey(d.drugCode()) && d.drugCode().startsWith("TW-") && (training==null ||
                     !training.matches(dx.diagnosisCode(),dx.diagnosisName()))) continue;
             matched=true;
-            var evidence=review.retrieve(dx.diagnosisCode(),profile,d);
+            var evidence=review.retrieve(dx.diagnosisCode(),profile,d,proof);
             if(evidence.risk()==DrugRisk.PASS)
                 accepted.add(new EvidenceCandidate(d.dto(),evidence.paths()));
         }

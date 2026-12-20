@@ -37,6 +37,10 @@ public final class TrainingIndex {
         return raw;
     }
 
+    boolean unmapped(String code,String name) {
+        return !canonical.containsKey(code.toUpperCase(Locale.ROOT)) && !byName.containsKey(key(name));
+    }
+
     public boolean matches(String code,String name) {
         return code.equals(byName.get(key(name)));
     }
