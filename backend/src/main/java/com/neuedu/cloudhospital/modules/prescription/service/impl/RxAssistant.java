@@ -174,7 +174,7 @@ public class RxAssistant {
         Plan plan() { return new Plan(clinical.encounterId(),diagnosisId); }
     }
     public record Ranking(long drugId,@NotBlank String reason) {}
-    public record Decision(long drugId,@NotBlank String assessment,@NotBlank String reviewPoints,
+    public record Decision(long drugId,@NotBlank String assessment,String reviewPoints,
                            String dosage, Integer dailyCount, String route, Integer days, Integer quantity) {}
     record UsageReference(String source,String reference,List<String> doses,String route,List<Integer> counts,
                           int minDays,int maxDays,List<String> diagnoses) {
@@ -250,18 +250,19 @@ public class RxAssistant {
         var ranges=labelRanges(input,choices);
         var decisions=generate("""
             仅供虚构成人教学。结合确诊、症状、既往史、过敏史、当前用药、证据原文及审核路径，从候选中
-            起草一份个性化单药方案供医生审核。返回单元素 JSON 数组。drugId 为数字；assessment 说明为什么适合
-            这位患者；assessment 和 reviewPoints 各为一个字符串，reviewPoints 必须分别说明与当前用药和候选药物的相互作用审核结果、病情或产品前提、资料
-            局限、需要医生核对的内容。规则没有检出风险只能表述为“现有规则未发现明确风险”，不能表述为安全。
+            起草一份个性化单药方案供医生审核。返回单元素 JSON 数组。drugId 为数字；assessment 用一句短中文
+            说明选择依据；reviewPoints 只写这位患者实际需要留意的 1 至 2 条具体事项，总长不超过 80 个汉字，
+            例如当前用药相互作用、特殊病情或产品使用限制。没有具体注意事项时 reviewPoints 返回空字符串。
+            不要写规则通过、资料局限、用药建议性质、请医生核定等通用说明或防御性套话，不要重复 assessment。
             无法选择药品时返回空数组。
             ranges 含所选 drugId 时，用法必须遵循其中资料：dosage 取 doses 一项，route 原样，dailyCount 取
             counts 一项（0 表示仅单次），days 在 minDays 与 maxDays 内。单次使用 days=1，不安排额外剂次。
             ranges 不含所选 drugId 时，必须依据已训练的一般成人用药知识生成教学用法建议：按该药常见成人
             用法选择简短具体的 dosage、route、dailyCount、days，并根据用法估算 quantity。病例已声明为
             虚构成人，普通口服或外用制剂且未提示孕哺、儿童、肝肾功能异常、危重症、多药或需体重/基因调整时，
-            不得仅因本地缺少剂量资料就把用法留空，应给出该药的常见成人常规起始建议，并在 reviewPoints 明示
-            这是 AI 通用知识建议而非说明书核实事实。仅对窄治疗窗、管制/特殊管理、资料矛盾或病情明显不适用
-            的药品将不确定字段返回 null。不要把 AI 用法建议说成说明书已经核实的事实。
+            不得仅因本地缺少剂量资料就把用法留空，应给出该药的常见成人常规起始建议。仅对窄治疗窗、
+            管制/特殊管理、资料矛盾或病情明显不适用的药品将不确定字段返回 null。内部不得把生成的用量当作
+            说明书核实事实，但不要在 reviewPoints 输出这类说明。
             普通成人药品的空 ranges 示例：{"drugId":123,"assessment":"适合病情的原因","reviewPoints":"规则、
             相互作用、资料局限和医生核对要点","dosage":"10 mg","dailyCount":3,"route":"口服","days":5,
             "quantity":15}。这是字段类型示例，实际药品必须换成该药自己的常见成人用法。
@@ -274,9 +275,7 @@ public class RxAssistant {
         var items=List.of(ref==null?aiResolve(drug,decision):ref.resolve(drug,decision));
         var safety=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),items));
         require(safety.risk()==DrugRisk.PASS,422,"草稿未通过用药复查");
-        String note=(ref==null?"用法为 AI 建议草稿，尚未完成药品说明书级剂量核验，须由医生审核。":"")+
-                decision.reviewPoints();
-        var explanation=new Decision(decision.drugId(),decision.assessment(),note,decision.dosage(),
+        var explanation=new Decision(decision.drugId(),decision.assessment(),decision.reviewPoints(),decision.dosage(),
                 decision.dailyCount(),decision.route(),decision.days(),decision.quantity());
         return new DraftReview(workflow.draft(plan,items,key),explanation,ref);
     }

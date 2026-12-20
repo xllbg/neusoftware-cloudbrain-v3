@@ -436,7 +436,7 @@ function save(){
             <button @click="rejectDrug(c.drug.drugId)">驳回</button></div><div>{{c.reason}}</div>
           </div>
           <p v-if="candidates.length" class="pick-note">{{selectedDrugs.length?'已选 '+selectedDrugs.length+' 种 · 手动开方全部加入，AI 从勾选项中选一种':'未勾选时 AI 从剩余候选中选一种'}}</p>
-          <div v-if="decision&&!dirty" class="hint"><b>方案依据　</b>{{decision.assessment}}<br><b>注意事项　</b>{{decision.reviewPoints}}</div>
+          <div v-if="decision&&!dirty" class="hint"><b>方案依据　</b>{{decision.assessment}}<template v-if="decision.reviewPoints"><br><b>注意事项　</b>{{decision.reviewPoints}}</template></div>
           <div v-if="!order&&!candidates.length" class="sheet">
             <table><thead><tr><th>序号</th><th>药品与规格</th><th>用法用量</th><th>总量</th></tr></thead></table>
             <div v-if="symptomOptions.length" class="empty-rx">
@@ -481,7 +481,7 @@ function save(){
             </div>
             <datalist id="usage-frequency"><option v-for="v in ['每日 1 次','每日 2 次','每日 3 次','按需']" :key="v">{{v}}</option></datalist>
             <datalist id="usage-route"><option>口服</option><option>外用</option><option>滴眼</option><option>鼻用</option></datalist>
-            <p class="pick-note" v-if="training&&decision&&!dirty">{{usage?`${incomplete?'用法参考':'AI 用法建议'} · ${usage.source} · 请核定${lines[0]?.route==='外用'?' · 总量按一件包装估算':''}`:'AI 建议草稿 · 尚未完成药品说明书级剂量核验 · 请医生审核'}}</p>
+            <p class="pick-note" v-if="training&&decision&&!dirty">AI 用法建议</p>
             <div class="totals"><span>合计 <strong>{{lines.length}}</strong> 种药品</span><b>{{training&&incomplete?'用量待核定':totals}}</b></div>
             <p v-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
           </template>
