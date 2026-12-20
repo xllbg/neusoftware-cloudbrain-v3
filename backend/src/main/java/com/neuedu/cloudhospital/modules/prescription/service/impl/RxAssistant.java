@@ -213,6 +213,8 @@ public class RxAssistant {
         var results=new LinkedHashMap<Long,DrugDTO>();
         var codes=review.searchLabels(keyword);
         if(!codes.isEmpty())db.byCodes(codes).forEach(d->results.put(d.id(),d.dto()));
+        var externalCodes=review.searchExternal(keyword);
+        if(!externalCodes.isEmpty())db.byCodes(externalCodes).forEach(d->results.put(d.id(),d.dto()));
         db.search(keyword).forEach(d->results.put(d.id(),d.dto()));
         return results.values().stream().limit(50).toList();
     }

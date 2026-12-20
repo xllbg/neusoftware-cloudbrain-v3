@@ -37,6 +37,10 @@ public class SafetyReview {
         return labels==null?List.of():labels.search(keyword);
     }
 
+    public List<String> searchExternal(String keyword){
+        return external==null?List.of():external.search(keyword,db);
+    }
+
     public Map<String,String> labels(DiagnosisDTO dx){
         if(labels==null)return Map.of();
         var local=labels.lookup(dx.diagnosisCode(),dx.diagnosisName());

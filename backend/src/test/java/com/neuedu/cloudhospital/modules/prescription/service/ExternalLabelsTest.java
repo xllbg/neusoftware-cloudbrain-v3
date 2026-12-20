@@ -36,6 +36,9 @@ class ExternalLabelsTest {
         source.cache(dx,Set.of("甲"),db);
         assertEquals(1,writes.size());
         assertEquals(List.of("TW-ABC","甲·乙","锭剂 · A","片","甲","TFDA 许可"),writes.get(0));
+        writes.clear();
+        source.search("甲",db);
+        assertEquals(List.of(List.of("TW-ABC","甲·乙","锭剂 · A","片","甲","TFDA 许可")),writes);
         assertTrue(source.evidence(dx,db).isEmpty());
         available.set(true);
         assertEquals("感冒、演练疾病所伴随之咳嗽",source.evidence(dx,db).get("TW-ABC"));

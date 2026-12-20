@@ -52,6 +52,17 @@ final class ExternalLabels {
             .forEach(p->db.cacheProduct(p.code(),p.name(),p.spec(),p.unit(),p.ingredient(),p.source()));
     }
 
+    List<String> search(String keyword,RxMapper db){
+        var data=current();
+        if(data==null||keyword==null||keyword.isBlank())return List.of();
+        var seen=new HashSet<String>();
+        var codes=data.search(keyword.strip()).stream().map(data.products::get)
+                .filter(Objects::nonNull).filter(p->!p.expiry().isBefore(LocalDate.now()))
+                .filter(p->seen.add(p.ingredient())).limit(20).toList();
+        codes.forEach(p->db.cacheProduct(p.code(),p.name(),p.spec(),p.unit(),p.ingredient(),p.source()));
+        return codes.stream().map(LabelIndex.Product::code).toList();
+    }
+
     Map<String,String> evidence(DiagnosisDTO dx,RxMapper db){
         var data=current();
         var hits=matches(data,dx);
