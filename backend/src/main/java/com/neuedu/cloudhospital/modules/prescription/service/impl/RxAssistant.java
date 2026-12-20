@@ -23,6 +23,7 @@ import static com.neuedu.cloudhospital.modules.prescription.service.RxFailure.re
 @Service
 @Profile({"mysql","prod"})
 public class RxAssistant {
+    private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(RxAssistant.class);
     public record Suggestion(String diagnosisCode,@NotBlank String diagnosisName,@NotBlank String reason) {}
     public record Match(DrugDTO drug,String reason) {}
     private final RxAccess access;
@@ -78,13 +79,28 @@ public class RxAssistant {
             var chat=models.getIfAvailable();
             require(chat!=null || openAi,502,"未配置生成模型");
             var text=chat!=null ? chat.call(prompt) : client.chat(prompt);
-            var rows=List.of(json.readValue(text,type));
+            var parsed=json.readTree(text);
+            if(type.equals(Decision[].class) && parsed.isArray())
+                for(var row:parsed)
+                    if(row.isObject())for(String field:List.of("assessment","reviewPoints")){
+                        var value=row.path(field);
+                        if(value.isArray()){
+                            var parts=new ArrayList<String>();
+                            value.forEach(part->parts.add(part.asText()));
+                            ((com.fasterxml.jackson.databind.node.ObjectNode)row)
+                                    .put(field,String.join("；",parts));
+                        }
+                    }
+            var rows=List.of(json.treeToValue(parsed,type));
             if(rows.isEmpty() && (type.equals(Ranking[].class) || type.equals(Decision[].class))) throw new RxFailure(422,"当前资料不足以形成推荐，请补充病情后重试");
             require(!rows.isEmpty() && rows.size()<=12 && rows.stream().allMatch(x->validator.validate(x).isEmpty()),
                 502,"模型输出缺少必要字段");
             return rows;
         } catch (RxFailure e) { throw e; }
-        catch (Exception e) { throw new RxFailure(502,"未取得有效的模型结果"); }
+        catch (Exception e) {
+            log.warn("Prescription model result could not be used for {}",type.getSimpleName(),e);
+            throw new RxFailure(502,"未取得有效的模型结果");
+        }
     }
 
     public List<Suggestion> suggest(ClinicalInfoDTO input) {
@@ -233,24 +249,61 @@ public class RxAssistant {
                 .findFirst().orElseThrow(()->new RxFailure(422,"候选已变化，请重新推荐"))).toList();
         var ranges=labelRanges(input,choices);
         var decisions=generate("""
-            仅供虚构成人教学。根据确诊、症状、既往史、过敏史、当前用药和相互作用证据，从备选中起草单药方案。
-            返回单元素 JSON 数组。drugId 为数字，assessment 和 reviewPoints 分别用简短中文解释选择依据和需复核的风险。
-            不推断未记录的安全性，不在解释中写剂量。无法选择药品时返回空数组。
-            读取所选 drugId 的 ranges 中的用法资料。结合症状和用药史判断是否适用，选择 dosage（doses 中一项）、
-            route（原样）、dailyCount（counts 中一个整数，0 标记仅单次使用）、days（在 minDays 与 maxDays 内选择演练天数）。
-            单次使用时 days=1，不安排额外剂次。不要用每日固定疗程替代按需用药。quantity 返回 null，交由系统计算。
-            没有资料或有风险时四项均为 null，个别字段缺乏依据时仅该项为 null。注意事项指出需核实的信息。
+            仅供虚构成人教学。结合确诊、症状、既往史、过敏史、当前用药、证据原文及审核路径，从候选中
+            起草一份个性化单药方案供医生审核。返回单元素 JSON 数组。drugId 为数字；assessment 说明为什么适合
+            这位患者；assessment 和 reviewPoints 各为一个字符串，reviewPoints 必须分别说明与当前用药和候选药物的相互作用审核结果、病情或产品前提、资料
+            局限、需要医生核对的内容。规则没有检出风险只能表述为“现有规则未发现明确风险”，不能表述为安全。
+            无法选择药品时返回空数组。
+            ranges 含所选 drugId 时，用法必须遵循其中资料：dosage 取 doses 一项，route 原样，dailyCount 取
+            counts 一项（0 表示仅单次），days 在 minDays 与 maxDays 内。单次使用 days=1，不安排额外剂次。
+            ranges 不含所选 drugId 时，必须依据已训练的一般成人用药知识生成教学用法建议：按该药常见成人
+            用法选择简短具体的 dosage、route、dailyCount、days，并根据用法估算 quantity。病例已声明为
+            虚构成人，普通口服或外用制剂且未提示孕哺、儿童、肝肾功能异常、危重症、多药或需体重/基因调整时，
+            不得仅因本地缺少剂量资料就把用法留空，应给出该药的常见成人常规起始建议，并在 reviewPoints 明示
+            这是 AI 通用知识建议而非说明书核实事实。仅对窄治疗窗、管制/特殊管理、资料矛盾或病情明显不适用
+            的药品将不确定字段返回 null。不要把 AI 用法建议说成说明书已经核实的事实。
+            普通成人药品的空 ranges 示例：{"drugId":123,"assessment":"适合病情的原因","reviewPoints":"规则、
+            相互作用、资料局限和医生核对要点","dosage":"10 mg","dailyCount":3,"route":"口服","days":5,
+            "quantity":15}。这是字段类型示例，实际药品必须换成该药自己的常见成人用法。
             """,java.util.Map.of("case",context(input,choices),"ranges",ranges),Decision[].class);
         require(decisions.size()==1,502,"草稿需包含一项选择");
         var decision=decisions.get(0);
         var drug=choices.stream().map(EvidenceCandidate::drug).filter(d->d.drugId()==decision.drugId())
                 .findFirst().orElseThrow(()->new RxFailure(502,"模型选择超出推荐范围"));
         var ref=ranges.get(decision.drugId());
-        var items=List.of(ref==null?pending(drug):ref.resolve(drug,decision));
+        var items=List.of(ref==null?aiResolve(drug,decision):ref.resolve(drug,decision));
         var safety=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),items));
         require(safety.risk()==DrugRisk.PASS,422,"草稿未通过用药复查");
-        var explanation=new Decision(decision.drugId(),decision.assessment(),decision.reviewPoints(),null,null,null,null,null);
+        String note=(ref==null?"用法为 AI 建议草稿，尚未完成药品说明书级剂量核验，须由医生审核。":"")+
+                decision.reviewPoints();
+        var explanation=new Decision(decision.drugId(),decision.assessment(),note,decision.dosage(),
+                decision.dailyCount(),decision.route(),decision.days(),decision.quantity());
         return new DraftReview(workflow.draft(plan,items,key),explanation,ref);
+    }
+
+    private PrescriptionItemDTO aiResolve(DrugDTO drug,Decision d) {
+        String pending="待医生核定";
+        String amount=clean(d.dosage()),via=clean(d.route()),frequency=pending,course=pending;
+        Integer daily=d.dailyCount(),days=d.days(),quantity=d.quantity();
+        boolean validAmount=amount!=null&&amount.length()<=40;
+        boolean validVia=via!=null&&via.length()<=20;
+        boolean validCount=daily!=null&&daily>=0&&daily<=6;
+        boolean single=validCount&&daily==0;
+        boolean validDays=days!=null&&days>=1&&days<=90;
+        if(!validAmount)amount=pending;
+        if(!validVia)via=pending;
+        if(validCount)frequency=single?"仅一次":"每日 "+daily+" 次";
+        if(validCount&&single)course="本次发作";
+        else if(validCount&&validDays)course=days+" 天";
+        int units=quantity!=null&&quantity>=1&&quantity<=1000?quantity:
+                validCount&&!single&&validDays?daily*days:1;
+        if(quantity!=null&&(quantity<1||quantity>1000))units=1;
+        return new PrescriptionItemDTO(drug.drugId(),drug.name(),amount,frequency,via,course,
+                java.math.BigDecimal.valueOf(units),drug.unit());
+    }
+
+    private static String clean(String value) {
+        return value==null||value.isBlank()||value.contains("待医生核定")?null:value.strip();
     }
 
     private Map<Long,UsageReference> labelRanges(CaseInput input,List<EvidenceCandidate> choices) {

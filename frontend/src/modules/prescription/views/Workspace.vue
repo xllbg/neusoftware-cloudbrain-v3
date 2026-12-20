@@ -481,7 +481,7 @@ function save(){
             </div>
             <datalist id="usage-frequency"><option v-for="v in ['每日 1 次','每日 2 次','每日 3 次','按需']" :key="v">{{v}}</option></datalist>
             <datalist id="usage-route"><option>口服</option><option>外用</option><option>滴眼</option><option>鼻用</option></datalist>
-            <p class="pick-note" v-if="training&&decision&&usage&&!dirty">{{incomplete?'用法参考':'AI 用法建议'}} · {{usage.source}} · 请核定{{lines[0]?.route==='外用'?' · 总量按一件包装估算':''}}</p>
+            <p class="pick-note" v-if="training&&decision&&!dirty">{{usage?`${incomplete?'用法参考':'AI 用法建议'} · ${usage.source} · 请核定${lines[0]?.route==='外用'?' · 总量按一件包装估算':''}`:'AI 建议草稿 · 尚未完成药品说明书级剂量核验 · 请医生审核'}}</p>
             <div class="totals"><span>合计 <strong>{{lines.length}}</strong> 种药品</span><b>{{training&&incomplete?'用量待核定':totals}}</b></div>
             <p v-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
           </template>
