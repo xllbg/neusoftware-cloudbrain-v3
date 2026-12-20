@@ -270,7 +270,7 @@ class RxDatabaseTest {
     @Test void ruleCoverage() {
         var a=item("DEMO-A"); var c=item("DEMO-C");
         assertEquals(DrugRisk.WARNING,workflow.check(new Check(601,dx,List.of(c,a))).risk());
-        assertEquals(DrugRisk.PASS,workflow.check(new Check(601,dx,List.of(c,item("DEMO-B")))).risk());
+        assertEquals(DrugRisk.UNKNOWN,workflow.check(new Check(601,dx,List.of(c,item("DEMO-B")))).risk());
         when(profiles.getHealthProfile(101L)).thenReturn(new HealthProfileDTO(101L,null,List.of("模拟成分甲"),null));
         assertEquals(DrugRisk.BLOCK,workflow.check(new Check(601,dx,List.of(a))).risk());
     }

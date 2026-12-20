@@ -50,7 +50,8 @@ function resizePanel(e:PointerEvent){
 // The viewBox and canvas grow together. Only node centres move apart.
 const scale=computed(()=>defaultHeight.value/160)
 const graph=computed(()=>{
-  const data=layout(risksOnly.value?warnings.value:paths.value,props.patient,props.diagnosis,drugs.value)
+  const visible=(risksOnly.value?warnings.value:paths.value).filter(p=>!(p.risk==='UNKNOWN'&&p.nodes[1]==='同方药品'))
+  const data=layout(visible,props.patient,props.diagnosis,drugs.value)
   const height=Math.max(data.height,panelHeight.value/scale.value)
   for(const n of data.nodes)n.y=20+(n.y-20)*(height-40)/(data.height-40)
   return {...data,height}
@@ -131,7 +132,7 @@ const findings=computed(()=>warnings.value.map(p=>({
       <template v-if="paths.length && !folded">
         <div class="switch">
           <button :aria-pressed="!risksOnly" @click="risksOnly=false">全部关系</button>
-          <button :aria-pressed="risksOnly" @click="risksOnly=true">仅看风险</button>
+          <button :aria-pressed="risksOnly" @click="risksOnly=true">仅看待核对项</button>
         </div>
         <button @click="reset">复位</button>
       </template>
@@ -142,7 +143,10 @@ const findings=computed(()=>warnings.value.map(p=>({
     <p v-if="dirty">处方已修改，保存并复查后更新关系图。</p>
     <p v-else-if="failure">暂时无法读取关系，请重新检查。</p>
     <p v-else-if="!paths.length">{{trace?'暂无关联记录':'正在读取审核依据…'}}</p>
-    <p v-else-if="!graph.nodes.length">暂无待核对的风险。</p>
+    <div v-else-if="!graph.nodes.length" class="explain">
+      <span v-for="(p,i) in findings" :key="i"><b :class="p.risk">{{labels[p.risk]}}</b>{{p.description}}</span>
+      <span v-if="!findings.length">暂无待核对项</span>
+    </div>
     <template v-else>
       <div ref="plot" class="plot" :style="{height:panelHeight+'px'}">
         <svg :viewBox="'0 0 1260 '+graph.height" :style="{height:graph.height*scale+'px',width:1260*scale+'px'}" aria-label="用药关系图" @click.self="selected=''">
