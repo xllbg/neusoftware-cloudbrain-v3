@@ -6,7 +6,7 @@ import json
 import re
 import unicodedata
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from opencc import OpenCC
@@ -17,6 +17,7 @@ parser.add_argument("products", type=Path)
 parser.add_argument("ingredients", type=Path)
 parser.add_argument("--date", required=True, help="YYYY/MM/DD")
 parser.add_argument("--output", type=Path, required=True)
+parser.add_argument("--extended", action="store_true")
 args = parser.parse_args()
 cc = OpenCC("t2s")
 
@@ -66,6 +67,16 @@ for source in rows(args.products):
     bucket[key].append(dict(code=code,license=license_no,trade=trade,original=source[9],
         english=source[10],form=form,ingredient=item[1],ingredientCode=item[2],generic=meds[key],
         validThrough=source[4],label=label,hits=hits))
+
+if args.extended:
+    counts = Counter(row["code"] for group in bucket.values() for row in group)
+    known = {json.loads(line)["code"] for line in (here/"catalog.jsonl").read_text(encoding="utf8").splitlines()}
+    with args.output.open("x", encoding="utf8") as out:
+        for group in bucket.values():
+            for row in group:
+                if counts[row["code"]] == 1 and row["code"] not in known and row["trade"] and row["license"] and row["ingredientCode"]:
+                    print(json.dumps(row, ensure_ascii=False), file=out)
+    raise SystemExit
 
 # Keep one product per ingredient plus any product with additional indication evidence.
 selected = []

@@ -14,9 +14,16 @@ final class LabelIndex {
     private final Map<String,String> searchable=new LinkedHashMap<>();
     private final TrainingIndex directory;
 
+    record Product(String code,String name,String spec,String unit,String ingredient,String source,java.time.LocalDate expiry) {}
+    final Map<String,Product> products=new LinkedHashMap<>();
+
     LabelIndex(Path rules) throws IOException {
+        this(rules,null);
+    }
+
+    LabelIndex(Path rules,Path external) throws IOException {
         directory=new TrainingIndex(rules);
-        var catalog=rules.resolveSibling("catalog.jsonl");
+        var catalog=external==null?rules.resolveSibling("catalog.jsonl"):external;
         if(!Files.isRegularFile(catalog))return;
         var json=new ObjectMapper();
         for(String line:Files.readAllLines(catalog)){
@@ -27,6 +34,20 @@ final class LabelIndex {
                     entry.path("trade").asText(),entry.path("english").asText()).toLowerCase(Locale.ROOT));
             String terms=text.replaceFirst("。$","").replaceFirst("^退烧、止痛[(]缓解([^()]+)[)](及暂时性消炎)?$","$1");
             if(!LIST.matcher(terms).matches() || terms.matches(".*(禁|不适用|不得|除外|慎用|仅限|伴有|引起|所致|预防|治疗|适用|用于).*"))continue;
+            if(external!=null){
+                String code=entry.path("code").asText(), generic=entry.path("generic").asText();
+                String form=entry.path("form").asText(), trade=entry.path("trade").asText();
+                String license=entry.path("license").asText(), ingredient=entry.path("ingredient").asText();
+                var expiry=java.time.LocalDate.parse(entry.path("validThrough").asText().replace('/','-'));
+                String name=generic+"·"+trade, spec=form+" · "+ingredient;
+                if(!code.matches("[A-Z0-9]{1,60}") || license.isBlank() || license.length()>59 ||
+                        generic.isBlank() || ingredient.isBlank() || entry.path("ingredientCode").asText().isBlank() ||
+                        trade.isBlank() || name.length()>128 || spec.length()>128 || !form.matches(".*(锭|胶囊|乳膏|软膏|眼液).*"))continue;
+                String unit=form.contains("膏")?"支":form.contains("眼液")?"瓶":form.contains("胶囊")?"粒":"片";
+                String id="TW-"+code;
+                if(products.putIfAbsent(id,new Product(id,name,spec,unit,generic,"TFDA "+license,expiry))!=null)
+                    throw new IOException("Duplicate TFDA code");
+            }
             for(String term:terms.split("[、,，]"))
                 entries.computeIfAbsent(key(term),k->new LinkedHashMap<>()).put("TW-"+entry.get("code").asText(),text);
         }

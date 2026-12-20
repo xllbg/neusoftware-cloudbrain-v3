@@ -13,6 +13,14 @@ public interface RxMapper {
 
     @Select(DRUG + "and (drug_code=#{q} or locate(#{q},name)>0 or locate(#{q},ingredient)>0 or locate(#{q},specification)>0) order by id limit 50")
     List<Drug> search(String q);
+
+    @Insert("""
+        insert into rx_drug(drug_code,name,specification,unit,ingredient,source_version)
+        values(#{code},#{name},#{spec},#{unit},#{ingredient},#{source})
+        on duplicate key update drug_code=drug_code
+        """)
+    void cacheProduct(@Param("code") String code,@Param("name") String name,@Param("spec") String spec,
+                      @Param("unit") String unit,@Param("ingredient") String ingredient,@Param("source") String source);
     @Select("<script>"+DRUG+" and drug_code in <foreach collection='codes' item='code' open='(' separator=',' close=')'>#{code}</foreach> order by id</script>")
     List<Drug> byCodes(@Param("codes") List<String> codes);
     @Select("""

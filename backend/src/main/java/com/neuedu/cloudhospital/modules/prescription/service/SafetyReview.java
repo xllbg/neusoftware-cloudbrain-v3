@@ -16,11 +16,21 @@ import static com.neuedu.cloudhospital.modules.prescription.enums.DrugRisk.*;
 public class SafetyReview {
     private final RxMapper db;
     private LabelIndex labels;
+    private ExternalLabels external;
+
+    public void supplement(DiagnosisDTO dx, Set<String> terms){
+        if(external!=null)external.cache(dx,terms,db);
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void configureLabels(@org.springframework.beans.factory.annotation.Value("${rx.training-rules:}") String path)
             throws java.io.IOException {
-        if(!path.isBlank())labels=new LabelIndex(java.nio.file.Path.of(path));
+        if(!path.isBlank()){
+            var rules=java.nio.file.Path.of(path);
+            labels=new LabelIndex(rules);
+            String file=System.getenv("RX_TFDA_INDEX");
+            if(file!=null && !file.isBlank())external=new ExternalLabels(rules,java.nio.file.Path.of(file));
+        }
     }
 
     public List<String> searchLabels(String keyword){
@@ -28,7 +38,12 @@ public class SafetyReview {
     }
 
     public Map<String,String> labels(DiagnosisDTO dx){
-        return labels==null?Map.of():labels.lookup(dx.diagnosisCode(),dx.diagnosisName());
+        if(labels==null)return Map.of();
+        var local=labels.lookup(dx.diagnosisCode(),dx.diagnosisName());
+        if(external==null)return local;
+        var combined=new LinkedHashMap<>(local);
+        combined.putAll(external.evidence(dx,db));
+        return combined;
     }
 
     public SafetyReview(RxMapper db) { this.db=db; }

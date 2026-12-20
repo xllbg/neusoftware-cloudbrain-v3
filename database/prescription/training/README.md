@@ -52,3 +52,26 @@ catalog.jsonl 保留许可证、原商品名、英文成分、成分代码和适
 adult-usage.json 按产品编号维护 14 个成人演练参考。原 7 个产品沿用前述参考，另 4 个来自 TFDA 37 数据中同一产品的用法用量字段。其余 3 个为同成分同规格国外参考，见 [Imigran 说明书 4.2](https://www.medicines.org.uk/emc/medicine/751/spc)、[NHS 成人对乙酰氨基酚](https://www.nhs.uk/medicines/paracetamol-for-adults/) 与 [NHS 成人布洛芬](https://www.nhs.uk/medicines/ibuprofen-for-adults/)。资料不等同于当地具体产品完整说明书。演练天数和单次发作窗口是软件模拟边界，不代表临床疗程。counts 中 0 表示仅单次，不安排重复剂次。
 
 AI 按资料选择方案。服务端逐项复核并计算总量，不接受模型自报总量。当前规则只适用每次一片或单件外用包装。未核定字段保留待核定状态，医生完整核对后再复查保存。该功能只在独立成人预览启用，不作为真实患者用药指导。
+
+## 可选的 TFDA 扩展索引
+
+仅在独立演练库启用。先安装 Python 3 和 opencc-python-reimplemented，在仓库根目录用 PowerShell 执行以下命令。需要能访问 data.fda.gov.tw，首次下载可能耗时数分钟。
+
+```powershell
+python -m pip install opencc-python-reimplemented
+python database/prescription/training/refresh.py .build/tfda.jsonl
+if ($LASTEXITCODE -ne 0) { throw "TFDA 下载或校验失败" }
+$env:RX_TFDA_INDEX = (Resolve-Path .build/tfda.jsonl).Path
+```
+
+在同一终端按原流程启动处方演练后端，保留 rx.training-rules 配置。默认单次同步。需要持续更新时，在单独终端运行以下命令并保持运行。
+
+```powershell
+python database/prescription/training/refresh.py .build/tfda.jsonl --weekly
+```
+
+每周拉取许可及成分两份公开 CSV，失败一小时后重试。下载仅请求固定数据集，不带患者参数。按原配置的成分词表、单成分、剂型和许可期限过滤，排除原目录及筛选后重复编码。成功后原子替换索引，后端按文件更新时间重读。更新不会覆盖已有药品或更改人工规则。下载失败时沿用上次索引，超过 14 天、许可过期或资料不符就停止采用相应扩展证据。数据库中已缓存的药品仍可搜到，目录记录本身不能作为适应证依据。
+
+AI 推荐时先检索本地资料。原目录没有通过初筛的候选时，对尚未建立本地诊断映射的病例，按确认的诊断全称及有限别名匹配扩展适应证。模型检索词用于优先选择商品，按通用名去重，每次最多缓存五条到 rx_drug。再核对商品、剂型、成分和来源，经过原审核及模型排序才展示。草稿和保存复查复用同一索引。扩展数据不提供完整剂量或相互作用证据，资料不足可能无法起草或确认。仅用于虚构病例演练。
+
+验收可用虚构成人病例，主诉腰痛两天，现病史搬重物后腰部酸痛两天，无发热及下肢麻木。确认腰痛 M54.5 后点击 AI 推荐药品，选择一项生成草稿，核对图谱中的说明书适应证。模型可能拒绝或要求补充资料。

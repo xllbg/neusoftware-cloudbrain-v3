@@ -254,7 +254,11 @@ public class RxAssistant {
             if(verified.stream().anyMatch(c->found.contains(c.drug().drugId())))break;
         }
         require(!tried.isEmpty(),502,"模型未提供有效的检索词，请重新推荐");
-        if(verified.isEmpty())verified=retrieve(input.plan(),true);
+        if(verified.isEmpty()){
+            var plan=input.plan();
+            review.supplement(workflow.diagnosis(plan.encounterId(),plan.diagnosisId()),tried);
+            verified=retrieve(plan,true);
+        }
         // Keep the original evidence-backed candidates when the model missed a keyword.
         var matches=verified.stream().filter(c->found.contains(c.drug().drugId())).toList();
         var choices=matches.isEmpty()?verified:matches;
