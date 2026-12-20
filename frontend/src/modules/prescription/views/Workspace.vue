@@ -145,7 +145,23 @@ function selectDx(value:string) {
   candidates.value=[]
   choose(orders.value.find(x=>x.diagnosisId===value && x.status==='DRAFT'))
 }
-const checkedDx=ref<Suggestion[]>([])
+const checkedDx=ref<number[]>([])
+const drafts=reactive<Record<number,{diagnosisName:string;diagnosisCode:string}>>({})
+function toggleDx(i:number,s:Suggestion){
+  if(checkedDx.value.includes(i)){
+    checkedDx.value=checkedDx.value.filter(x=>x!==i)
+    delete drafts[i]
+  }else{
+    drafts[i]={diagnosisName:s.diagnosisName,diagnosisCode:s.diagnosisCode||''}
+    checkedDx.value.push(i)
+  }
+}
+function renameDx(i:number,name:string){
+  const row=drafts[i]
+  row.diagnosisName=name
+  const original=suggestions.value[i]
+  row.diagnosisCode=name===original?.diagnosisName?original.diagnosisCode||'':directory.find(r=>r.slice(1).includes(name))?.[0]||''
+}
 watch(suggestions,()=>checkedDx.value=[])
 // The standalone preview can supply a newer copy of the training directory.
 const directory=training?catalog:knownDiagnoses
@@ -158,7 +174,7 @@ watch(()=>diagnosis.diagnosisName,name=>{
 },{flush:'sync'})
 const manualStarted=computed(()=>!!(diagnosis.diagnosisCode||diagnosis.diagnosisName))
 function approve(){
-  const entries=[...checkedDx.value.map(x=>({diagnosisCode:x.diagnosisCode||'',diagnosisName:x.diagnosisName}))]
+  const entries=checkedDx.value.map(i=>({...drafts[i]}))
   if(manualStarted.value)entries.push({...diagnosis})
   if(entries.some(x=>!x.diagnosisCode||!x.diagnosisName)){error.value='请补全编码和名称';return}
   const fresh=entries.filter((x,i)=>!dxList.value.some(d=>dxKey(d)===dxKey(x))&&entries.findIndex(y=>dxKey(y)===dxKey(x))===i)
@@ -276,10 +292,14 @@ function save(){
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
             <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=await rx.suggest(info);if(!suggestions.length) empty('暂无建议')})">AI 辅助诊断</button>
             <div v-for="(s,i) in suggestions" :key="i" class="dx-pick">
-              <label><input type="checkbox" v-model="checkedDx" :value="s"><b>{{s.diagnosisName}} <small class="dx-code">{{s.diagnosisCode}}</small></b></label>
+              <label><input type="checkbox" :checked="checkedDx.includes(i)" @change="toggleDx(i,s)"><b>{{s.diagnosisName}} <small class="dx-code">{{s.diagnosisCode}}</small></b></label>
               <div>{{s.reason}}</div>
+              <div v-if="checkedDx.includes(i)" class="dx-fields">
+                <label>诊断名称<input list="dx-names" :value="drafts[i].diagnosisName" @change="renameDx(i,($event.target as HTMLInputElement).value.trim())"></label>
+                <label class="dx-code">诊断编码<input v-model.trim="drafts[i].diagnosisCode"></label>
+              </div>
             </div>
-            <h3 class="manual-title">手动添加诊断</h3>
+            <h3 class="manual-title">{{checkedDx.length?'另加诊断':'手动添加诊断'}}</h3>
             <div class="dx-fields">
               <label>诊断名称<input list="dx-names" v-model.trim="diagnosis.diagnosisName"></label>
               <datalist id="dx-names"><option v-for="row in directory" :key="row[0]" :value="row[1]"/></datalist>
@@ -297,7 +317,7 @@ function save(){
         </section>
         <section class="card rx-panel">
           <div class="rx-body">
-          <h2 class="detail-title">处方明细 <small v-if="order">第 {{order.version}} 版 · {{order.status==='DRAFT'?'草稿':'已确认'}}</small>
+          <h2 class="detail-title">处方明细 <small v-if="dxName">· {{dxName}}</small> <small v-if="order">第 {{order.version}} 版 · {{order.status==='DRAFT'?'草稿':'已确认'}}</small>
             <EvidencePanel v-if="order" :key="order.prescriptionId+'-'+order.version" :order="order" :dirty="dirty"/>
           </h2>
           <div class="actions toolbar">

@@ -32,6 +32,8 @@ for line in (root/"catalog.jsonl").read_text(encoding="utf8").splitlines():
         if not phrase or phrase not in row["label"]:
             raise ValueError(code)
         reason = codes[code]+" · 说明书索引「"+phrase+"」"
+        if code == "G44.2":
+            reason = "紧张型头痛急性期候选 · NICE CG150 · 说明书索引「头痛」"
         print("INSERT INTO rx_indication(diagnosis_code,drug_id,allowed,reason) VALUES ("+
               literal(code)+",@drug,TRUE,"+literal(reason)+");")
 print("COMMIT;")

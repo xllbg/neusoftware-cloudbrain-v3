@@ -39,3 +39,6 @@ catalog.jsonl 保留许可证、原商品名、英文成分、成分代码和适
 - https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=852c8ad2-fc7d-4728-b2c6-f64b960fe2ab
 - https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=50ccc700-72cf-4d1e-92f6-6dc98c20928a
 - https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=7d5dd009-c371-43c2-b42d-1b5c7dd09a4d
+
+### 紧张型头痛演练
+新库由 seed.py 导入。已有 rx_preview 演练库运行 training/add_g442.sql 后重启预览。该脚本保留已存在的规则。G44.2 独立匹配两个已有说明书含头痛的产品，急性期候选依据见 [NICE CG150](https://www.nice.org.uk/guidance/cg150/chapter/Recommendations)。仅供演练，不自动生成该场景的剂量。R53 无对应规则时明确提示未覆盖。请勿将症状编码替换为其他诊断来绕过筛选。

@@ -111,15 +111,28 @@ public class RxAssistant {
     private record EvidenceCandidate(DrugDTO drug,List<com.neuedu.cloudhospital.modules.prescription.vo.ReviewEvidence.Path> paths) {}
 
     private List<EvidenceCandidate> retrieve(Plan req) {
+        return retrieve(req,false);
+    }
+
+    private List<EvidenceCandidate> retrieve(Plan req,boolean explain) {
         var dx=workflow.diagnosis(req.encounterId(),req.diagnosisId());
         var profile=access.profile(access.read(req.encounterId()));
         var accepted=new ArrayList<EvidenceCandidate>();
-        for(var d:db.candidates(dx.diagnosisCode())) {
+        var indexed=db.candidates(dx.diagnosisCode());
+        String label=dx.diagnosisName()+"（"+dx.diagnosisCode()+"）";
+        if(explain) require(!indexed.isEmpty(),422,"药库暂未收录"+label+"的用药规则，本次未调用 AI 推荐");
+        boolean matched=false;
+        for(var d:indexed) {
             if (d.drugCode().startsWith("TW-") && (training==null ||
                     !training.matches(dx.diagnosisCode(),dx.diagnosisName()))) continue;
+            matched=true;
             var evidence=review.retrieve(dx.diagnosisCode(),profile,d);
             if(evidence.risk()==DrugRisk.PASS)
                 accepted.add(new EvidenceCandidate(d.dto(),evidence.paths()));
+        }
+        if(explain){
+            require(matched,422,label+"未匹配当前药库目录，请核对诊断名称、编码和药库配置");
+            require(!accepted.isEmpty(),422,label+"的候选药均未通过初筛，请核对过敏史、当前用药和审核资料");
         }
         return List.copyOf(accepted);
     }
@@ -161,8 +174,7 @@ public class RxAssistant {
     }
 
     public List<Match> rank(CaseInput input) {
-        var choices=retrieve(input.plan());
-        require(!choices.isEmpty(),422,"未找到通过初筛的药品，请核对诊断名称、编码及健康资料");
+        var choices=retrieve(input.plan(),true);
         var ranks=generate("按确诊和主诉、病史、现用药、过敏史及证据路径，筛选并按相关性排序备选药品。每项仅含 drugId 数字和 reason 中文短句，解释关联与局限。候选是互斥备选，不建议联合使用。不输出剂量，不推断未查明的安全性。无适合项返回空数组。",
                 context(input,choices),Ranking[].class);
         var seen=new java.util.HashSet<Long>();
