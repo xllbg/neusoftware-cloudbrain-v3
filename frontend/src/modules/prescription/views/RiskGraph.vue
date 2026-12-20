@@ -176,7 +176,7 @@ const findings=computed(()=>warnings.value.map(p=>({
             <path :d="e.d" fill="none" :stroke="colors[e.risk]" :stroke-width="selected&&e.related.has(selected)?2.4:1.5" :stroke-dasharray="e.ai?'6 4':undefined" :marker-end="e.pair?undefined:'url(#arrow-'+e.risk+')'"/>
             <g v-if="!e.pair||links.length<12||selected&&e.related.has(selected)" class="edge-label"
                 @pointerdown="down($event,e,e.key)" @pointermove="move" @pointerup="up" @lostpointercapture="drag=undefined">
-              <title>{{e.label}} · 拖动调整连线</title>
+              <title>{{e.label}}</title>
               <rect :x="e.x-e.label.length*7-11" :y="e.y-11" :width="e.label.length*14+22" height="22" rx="11" fill="#f5f9fe" stroke="#d4e1ef"/>
               <text :x="e.x" :y="e.y" class="relation">{{e.label}}</text>
             </g>
@@ -186,7 +186,7 @@ const findings=computed(()=>warnings.value.map(p=>({
               :transform="'translate('+(positions[n.id]??n).x+' '+(positions[n.id]??n).y+')'" :role="n.drug?'button':undefined"
               :tabindex="n.drug?0:undefined" @pointerdown="down($event,n,n.id,n)" @pointermove="move" @pointerup="up" @lostpointercapture="drag=undefined"
               @keydown.enter="choose(n)" @keydown.space.prevent="choose(n)">
-            <title>{{n.text}} · 拖动调整位置</title>
+            <title>{{n.text}}</title>
             <rect class="node" x="-74" y="-16" width="148" height="32" rx="9"/>
             <text>{{n.text.length>9?n.text.slice(0,8)+'…':n.text}}</text>
           </g>
