@@ -84,4 +84,6 @@ public interface RxMapper {
     int confirm(@Param("id") long id,@Param("version") int version,@Param("time") java.time.LocalDateTime time);
     @Insert("insert into rx_safety_check(prescription_id,version,risk,findings) values(#{id},#{version},#{risk},#{findings})")
     void audit(@Param("id") long id,@Param("version") int version,@Param("risk") String risk,@Param("findings") String findings);
+    @Select("select risk from rx_safety_check where prescription_id=#{id} and version=#{version} order by id desc limit 1")
+    String latestAuditRisk(@Param("id") long id,@Param("version") int version);
 }

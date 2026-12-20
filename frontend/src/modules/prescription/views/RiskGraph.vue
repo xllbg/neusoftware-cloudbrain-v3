@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed,ref,watch,nextTick,onUnmounted} from 'vue'
 import {layout,route,type Vertex,type Point} from './riskLayout'
-import {rx,type Trace} from '../api/rx'
+import {rx,type Trace,type AiReview} from '../api/rx'
 import type {PrescriptionDTO,PrescriptionItemDTO} from '../../../types/shared'
 
-const props=defineProps<{order:PrescriptionDTO;patient:string;diagnosis:string;dirty:boolean;lines:PrescriptionItemDTO[];refresh:number}>()
+const props=defineProps<{order:PrescriptionDTO;patient:string;diagnosis:string;dirty:boolean;lines:PrescriptionItemDTO[];refresh:number;aiReview?:AiReview}>()
 const emit=defineEmits<{locate:[name:string];summary:[risk:Trace['risk']|undefined]}>()
 const trace=ref<Trace>(), failure=ref(false), folded=ref(false)
 const labels={PASS:'已核对',UNKNOWN:'资料不足',BLOCK:'拦截',WARNING:'警告'}
@@ -24,8 +24,24 @@ watch(()=>[props.order.prescriptionId,props.order.version,props.dirty,props.refr
 
 const risksOnly=ref(false),selected=ref('')
 const positions=ref<Record<string,Point>>({})
-const paths=computed(()=>trace.value?.paths??[])
+const paths=computed<ReadonlyArray<Trace['paths'][number]>>(()=>{
+  const rule=trace.value?.paths??[]
+  const reviewed=props.aiReview?.decision==='PASS'?rule.map(p=>p.risk==='UNKNOWN'?{...p,risk:'PASS' as const}:p):rule
+  if(props.aiReview?.decision!=='WARNING')return reviewed
+  const ai=props.aiReview.findings.flatMap(f=>{
+    const drugs=f.drugs.filter(name=>props.lines.some(x=>x.drugName===name))
+    if(!drugs.length)return []
+    return [{risk:'WARNING' as const,nodes:drugs.length>1?[drugs[0],'AI审核',drugs[1]]:[drugs[0],'AI审核',f.reason],
+      reason:f.reason,source:'AI 复核'}]
+  })
+  return [...reviewed,...ai]
+})
 const warnings=computed(()=>paths.value.filter(p=>p.risk!=='PASS'))
+const overallRisk=computed(()=>{
+  if(props.aiReview?.decision==='PASS')return 'PASS' as const
+  if(props.aiReview?.decision==='WARNING')return 'WARNING' as const
+  return trace.value?.risk
+})
 const drugs=computed(()=>props.lines.map(i=>i.drugName))
 const windowHeight=ref(window.innerHeight)
 const customHeight=ref<number>()
@@ -114,7 +130,8 @@ function up(event:PointerEvent){
 }
 const colors={PASS:'#829bb8',BLOCK:'#db544a',UNKNOWN:'#cd8b23',WARNING:'#cd8b23'}
 const findings=computed(()=>warnings.value.map(p=>({
-  ...p,description:(p.nodes[1]==='同方药品'?[p.nodes[0],p.nodes[2]].join('、'):p.nodes[0])+' · '+p.reason
+  ...p,description:(p.source==='AI 复核'?p.nodes.filter(n=>props.lines.some(x=>x.drugName===n)).join('、'):
+    p.nodes[1]==='同方药品'?[p.nodes[0],p.nodes[2]].join('、'):p.nodes[0])+' · '+p.reason
 })))
 </script>
 <template>
@@ -127,7 +144,7 @@ const findings=computed(()=>warnings.value.map(p=>({
        @keydown.home.prevent="customHeight=undefined"></div>
   <div class="graph-head">
     <h2>用药关系图</h2>
-    <span v-if="trace" :class="trace.risk">{{warnings.length?warnings.length+' 项待核对':'已核对'}}</span>
+    <span v-if="trace" :class="overallRisk">{{warnings.length?warnings.length+' 项待核对':'已核对'}}</span>
     <div class="controls">
       <template v-if="paths.length && !folded">
         <div class="switch">
@@ -156,7 +173,7 @@ const findings=computed(()=>warnings.value.map(p=>({
             </marker>
           </defs>
           <g v-for="(e,i) in links" :key="i" :class="{dim:selected&&!e.related.has(selected)}">
-            <path :d="e.d" fill="none" :stroke="colors[e.risk]" :stroke-width="selected&&e.related.has(selected)?2.4:1.5" :marker-end="e.pair?undefined:'url(#arrow-'+e.risk+')'"/>
+            <path :d="e.d" fill="none" :stroke="colors[e.risk]" :stroke-width="selected&&e.related.has(selected)?2.4:1.5" :stroke-dasharray="e.ai?'6 4':undefined" :marker-end="e.pair?undefined:'url(#arrow-'+e.risk+')'"/>
             <g v-if="!e.pair||links.length<12||selected&&e.related.has(selected)" class="edge-label"
                 @pointerdown="down($event,e,e.key)" @pointermove="move" @pointerup="up" @lostpointercapture="drag=undefined">
               <title>{{e.label}} · 拖动调整连线</title>

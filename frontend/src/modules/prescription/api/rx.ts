@@ -4,6 +4,7 @@ import type { ApiResponse, PageResult, DiagnosisDTO, PrescriptionDTO, Prescripti
 
 type Model = components['schemas']
 export type Check = Model['SafetyResult']
+export type AiReview = {decision:'PASS'|'WARNING'|'UNKNOWN';findings:{drugs:string[];reason:string}[]}
 export type Match = Model['DrugMatch']
 export type Suggestion = Model['DiagnosisSuggestion']
 
@@ -49,6 +50,7 @@ export const rx={
   draft:(body:Model['DrugRequest'],key:string)=>call<PrescriptionDTO>(base+'/drafts','POST',body,key),
   drugs:(keyword:string)=>call<DrugDTO[]>(base+'/drugs?keyword='+encodeURIComponent(keyword)),
   check:(body:Model['ItemsRequest'])=>call<Check>(base+'/safety-checks','POST',body),
+  aiReview:(id:string,version:number,clinical:Model['ClinicalInfoDTO'])=>call<AiReview>(base+'/'+id+'/ai-review','POST',{version,clinical}),
   edit:(id:string,version:number,items:PrescriptionItemDTO[])=>call<PrescriptionDTO>(base+'/'+id,'PUT',{version,items}),
   save:(id:string,version:number,key:string)=>call<PrescriptionDTO>(base+'/'+id+'/confirm','POST',{version,confirmed:true},key),
 }

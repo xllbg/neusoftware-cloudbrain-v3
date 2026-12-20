@@ -3,7 +3,7 @@ import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {isAxiosError} from 'axios'
 import type {ClinicalInfoDTO, DiagnosisDTO, EncounterDTO, HealthProfileDTO, PatientDTO,
   PrescriptionDTO, PrescriptionItemDTO, DrugDTO} from '../../../types/shared'
-import {rx,type Check,type Match,type Suggestion} from '../api/rx'
+import {rx,type Check,type Match,type Suggestion,type AiReview} from '../api/rx'
 import RecordHistory from './RecordHistory.vue'
 import RiskGraph from './RiskGraph.vue'
 import EvidencePanel from './EvidencePanel.vue'
@@ -114,6 +114,7 @@ async function run(action:()=>Promise<void>) {
 function choose(o?:PrescriptionDTO){
   usage.value=undefined
   decision.value=null
+  aiReview.value=undefined
   if(o && o.encounterId!==id) throw Error('处方与就诊不匹配')
   candidates.value=[]
   expanded.value=undefined
@@ -254,6 +255,7 @@ async function manualDraft(){
 }
 const phase=ref('')
 const usage=ref<import('../api/rx').Usage>()
+const aiReview=ref<AiReview>()
 function suggestionsFor(row:PrescriptionItemDTO,field:string){
   const ref=usage.value
   if(!ref||row.drugId!==order.value?.items[0]?.drugId)return []
@@ -331,16 +333,27 @@ function add(d:DrugDTO) {
 }
 function review(){
   run(async()=>{
-    const current=order.value!
+    let current=order.value!
     check.value=undefined
+    aiReview.value=undefined
     if(!lines.value.length)throw Error('请至少保留一个药品条目')
     const invalid=lines.value.find(i=>fields.some(f=>!i[f].trim())||!validQuantity(i.quantity))
     if(invalid){
       expanded.value=invalid.drugId
       throw Error('请补齐用药信息，总量必须为正数且最多三位小数')
     }
-    if(dirty.value) replace(await rx.edit(current.prescriptionId,current.version,lines.value))
+    if(dirty.value){
+      current=await rx.edit(current.prescriptionId,current.version,lines.value)
+      replace(current)
+    }
     check.value=await rx.check({...plan(),items:lines.value})
+    if(check.value.risk==='UNKNOWN'){
+      aiReview.value=await rx.aiReview(current.prescriptionId,current.version,info)
+      if(aiReview.value.decision==='PASS')check.value={risk:'PASS',findings:[]}
+      else if(aiReview.value.decision==='WARNING'){
+        check.value={risk:'WARNING',findings:aiReview.value.findings.map(x=>x.drugs.join('、')+'：'+x.reason)}
+      }
+    }
     refresh.value++
   })
 }
@@ -499,7 +512,7 @@ function save(){
           </footer>
         </section>
       </div>
-      <RiskGraph v-if="order&&patient" ref="graph" :order="order" :patient="patient.name" :lines="lines"
+      <RiskGraph v-if="order&&patient" ref="graph" :order="order" :patient="patient.name" :lines="lines" :ai-review="!dirty?aiReview:undefined"
         :dirty="dirty" :refresh="refresh" :diagnosis="dxList.find(d=>d.diagnosisId===order?.diagnosisId)?.diagnosisName||'本次诊断'"
         @locate="locate" @summary="graphRisk=$event"/>
       <section v-else-if="patient" class="card before-graph">

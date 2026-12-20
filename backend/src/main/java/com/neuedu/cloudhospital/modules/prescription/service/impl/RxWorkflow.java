@@ -164,7 +164,9 @@ public class RxWorkflow {
             requireComplete(rx);
             var evidence=evidenceFor(rx);
             var safety=evidence.result();
-            require(safety.risk()==DrugRisk.PASS,422,"复核未通过："+String.join("；",safety.findings()));
+              var aiResolved=safety.risk()==DrugRisk.UNKNOWN &&
+                      "AI_PASS".equals(db.latestAuditRisk(id,req.version()));
+              require(safety.risk()==DrugRisk.PASS||aiResolved,422,"复核未通过："+String.join("；",safety.findings()));
             var time=LocalDateTime.now(ZoneId.of("Asia/Shanghai")).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
             require(db.confirm(id,req.version(),time)==1,409,"草稿已变更");
             db.audit(id,req.version(),"PASS",json.valueToTree(safety.findings()).toString());

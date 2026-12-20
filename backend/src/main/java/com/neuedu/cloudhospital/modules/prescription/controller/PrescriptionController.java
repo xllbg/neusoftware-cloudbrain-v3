@@ -95,6 +95,12 @@ public class PrescriptionController {
     @PostMapping("/safety-checks")
     ApiResponse<?> check(@Valid @RequestBody Check body) { return ok(workflow.check(body)); }
 
+    record AiReviewRequest(@Positive int version,@NotNull @Valid ClinicalInfoDTO clinical) {}
+    @PostMapping("/{id}/ai-review")
+    ApiResponse<?> aiReview(@PathVariable @Positive long id,@Valid @RequestBody AiReviewRequest body) {
+        return ok(assistant.aiReview(id,body.version(),body.clinical()));
+    }
+
     @PostMapping("/drafts")
     ApiResponse<?> draft(@Valid @RequestBody Plan body,@RequestHeader("Idempotency-Key") @NotBlank String key) {
         return ok(assistant.draft(body,key));

@@ -15,9 +15,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neuedu.cloudhospital.modules.prescription.dto.Requests.*;
 import com.neuedu.cloudhospital.modules.prescription.enums.DrugRisk;
 import com.neuedu.cloudhospital.modules.prescription.mapper.RxMapper;
+import com.neuedu.cloudhospital.modules.prescription.facade.RxQueries;
 import com.neuedu.cloudhospital.modules.prescription.service.*;
 import com.neuedu.cloudhospital.modules.prescription.vo.SafetyResult;
 import com.neuedu.cloudhospital.shared.dto.*;
+import com.neuedu.cloudhospital.shared.enums.PrescriptionStatus;
 import static com.neuedu.cloudhospital.modules.prescription.service.RxFailure.require;
 
 @Service
@@ -27,6 +29,7 @@ public class RxAssistant {
     public record Suggestion(String diagnosisCode,@NotBlank String diagnosisName,@NotBlank String reason) {}
     public record Match(DrugDTO drug,String reason) {}
     private final RxAccess access;
+    private final RxQueries queries;
     private final SafetyReview review;
     private final RxWorkflow workflow;
     private final RxMapper db;
@@ -36,7 +39,7 @@ public class RxAssistant {
     private final com.neuedu.cloudhospital.ai.client.AiClient client;
     private final boolean openAi;
 
-    public RxAssistant(SafetyReview review,RxAccess access,RxWorkflow workflow,RxMapper db,ObjectMapper json,Validator validator,
+    public RxAssistant(SafetyReview review,RxAccess access,RxQueries queries,RxWorkflow workflow,RxMapper db,ObjectMapper json,Validator validator,
                        ObjectProvider<ChatModel> models,
                        com.neuedu.cloudhospital.ai.client.AiClient client,
                        @org.springframework.beans.factory.annotation.Value("${hospital.ai.mode:mock}") String mode) {
@@ -44,6 +47,7 @@ public class RxAssistant {
         this.openAi="openai".equals(mode);
         this.review=review;
         this.access=access;
+        this.queries=queries;
         this.workflow=workflow;
         this.db=db;
         this.json=json;
@@ -174,6 +178,8 @@ public class RxAssistant {
         Plan plan() { return new Plan(clinical.encounterId(),diagnosisId); }
     }
     public record Ranking(long drugId,@NotBlank String reason) {}
+    public record AiReview(String decision,List<AiFinding> findings) {}
+    public record AiFinding(List<String> drugs,@NotBlank String reason) {}
     public record Decision(long drugId,@NotBlank String assessment,String reviewPoints,
                            String dosage, Integer dailyCount, String route, Integer days, Integer quantity) {}
     record UsageReference(String source,String reference,List<String> doses,String route,List<Integer> counts,
@@ -305,6 +311,38 @@ public class RxAssistant {
 
     private static String clean(String value) {
         return value==null||value.isBlank()||value.contains("待医生核定")?null:value.strip();
+    }
+
+    public AiReview aiReview(long id,int version,ClinicalInfoDTO clinical) {
+        var rx=queries.detail(id);
+        require(rx!=null && rx.status()==PrescriptionStatus.DRAFT && rx.version()==version,409,"草稿已变化");
+        require(clinical!=null&&clinical.encounterId().equals(rx.encounterId()),422,"病情资料与本次处方不匹配");
+        var diagnosis=workflow.diagnosis(rx.encounterId(),rx.diagnosisId());
+        var profile=access.profile(access.read(rx.encounterId()));
+        var rules=review.explain(diagnosis,profile,rx.items()).result();
+        if(rules.risk()==DrugRisk.PASS)return new AiReview("PASS",List.of());
+        if(rules.risk()==DrugRisk.BLOCK)return new AiReview("WARNING",List.of());
+        try {
+            var decisions=generate("""
+                    仅处理虚构教学病例。规则层对当前处方仍有不确定项，请结合已确认诊断、病史、过敏与当前用药、
+                    处方药品及证据路径，对规则无法确定的部分作补充审核。只返回一个元素的 JSON 数组：
+                    decision 为 PASS、WARNING 或 UNKNOWN，findings 为数组，每项只含 drugs 字符串数组和 reason 短句。
+                    能依据药品知识明确判断当前用药没有重要问题时返回 PASS 和空 findings；发现具体风险返回 WARNING，
+                    并在 findings 写涉及的处方药名和原因。无法可靠判断才返回 UNKNOWN。drugs 必须原样使用处方药名。
+                    不输出资料不足、请医生核定等泛化说明。
+                    """,Map.of("clinical",clinical,"diagnosis",diagnosis,"history",profile,"items",rx.items(),
+                    "ruleResult",rules,"labels",review.labels(diagnosis)),AiReview[].class);
+            require(decisions.size()==1,502,"AI 复核结果数量不正确");
+            var result=decisions.get(0);
+            require(List.of("PASS","WARNING","UNKNOWN").contains(result.decision()),502,"AI 复核结论无效");
+            var findings="PASS".equals(result.decision())||result.findings()==null?
+                    List.<AiFinding>of():result.findings();
+            var checked=new AiReview(result.decision(),findings);
+            db.audit(id,version,"AI_"+checked.decision(),json.valueToTree(checked.findings()).toString());
+            return checked;
+        }catch(Exception e){
+            return new AiReview("UNKNOWN",List.of());
+        }
     }
 
     private Map<Long,UsageReference> labelRanges(CaseInput input,List<EvidenceCandidate> choices) {

@@ -4,7 +4,7 @@ type Evidence=Trace['paths'][number]
 type Risk=Trace['risk']
 export type Point={x:number;y:number}
 export type Vertex=Point & {id:string;text:string;drug:boolean;risk:Risk;related:Set<string>}
-type Link={a:Vertex;b:Vertex;label:string;risk:Risk;related:Set<string>;pair:boolean;lane:number}
+type Link={a:Vertex;b:Vertex;label:string;risk:Risk;related:Set<string>;pair:boolean;lane:number;ai:boolean}
 const rank={PASS:0,UNKNOWN:1,WARNING:2,BLOCK:3}
 export function layout(paths:Evidence[], patient:string, diagnosis:string, drugs:string[]){
   const nodes=new Map<string,Vertex>(), edges=new Map<string,Link>()
@@ -33,11 +33,11 @@ export function layout(paths:Evidence[], patient:string, diagnosis:string, drugs
       for(const name of related)v.related.add(name)
       return v
     }
-    function link(from:Vertex,to:Vertex,label:string,risk:Risk='PASS',pair=false){
+    function link(from:Vertex,to:Vertex,label:string,risk:Risk='PASS',pair=false,ai=false){
       const key=JSON.stringify([from.id,to.id,label])
       let e=edges.get(key)
       if(!e){
-        e={a:from,b:to,label,risk,pair,related:new Set(),lane:pair?lane++:0}
+        e={a:from,b:to,label,risk,pair,related:new Set(),lane:pair?lane++:0,ai}
         edges.set(key,e)
       }
       if(rank[risk]>rank[e.risk])e.risk=risk
@@ -66,6 +66,9 @@ export function layout(paths:Evidence[], patient:string, diagnosis:string, drugs
       if(a===c)link(d,node('duplicate','重复用药',3,p.risk),'核对',p.risk)
       else if(b==='当前用药')link(d,node('existing',c,3,p.risk),b,p.risk)
       else link(d,drug(c),'同方',p.risk,true)
+    }else if(p.nodes.length===3&&b==='AI审核'){
+      const d=drug(a),other=drugs.includes(c)?drug(c):node('ai',c,3,p.risk)
+      link(d,other,'AI审核',p.risk,drugs.includes(c),true)
     }else if(p.reason==='成分关系'){
       const d=drug(a)
       link(d,node('ingredient',b,3),'含有')
