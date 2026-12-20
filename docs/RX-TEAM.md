@@ -75,3 +75,12 @@ git push -u origin HEAD
 - 只改前端 modules/prescription、后端 modules/prescription、对应测试和 database/prescription。数据表用 rx_ 前缀。跨模块用 shared.api，不直读其他组表。医生身份由安全上下文取得。约定真实 EncounterApi、HealthProfileQueryApi、MedicalRecordQueryApi 和 ReceiptPort 实现后联测。公共幂等回执需要与写入同事务。
 - 现有 42 项 OpenAPI 之外，本组在 /api/v1/prescriptions 下扩展 POST /ai-recommendations、/ai-plan、/manual-drafts 和 GET /{id}/evidence、/{id}/revisions。前后端目前在本组内调用。三组评审后补 OpenAPI、生成产物和检查基线，再联合合并。pnpm check 通过只能说明现有契约产物同步。
 - 公共 AiConfig 的真实模型 Bean 变更需单独评审。联合环境还需确定药库导入、诊断目录、训练规则及用量开关。不要把演练开关直接带入正式环境。
+
+## 联合接口回归
+
+在独立预览中用以下路径验证。默认端口 18099，可用 RX_PREVIEW_PORT 改端口。
+
+- /prescription/8751 有导诊摘要。8750 至 8799 应预填主诉和现病史，体格检查留空。修改主诉后展开历史病历，查看 510 并引用，检查主诉仍为手改值。
+- /prescription/8701 有病历但没有导诊摘要。/prescription/8801 两者皆无。没有摘要时允许手动录入。摘要的就诊编号与路由不符时不回填。
+- 使用 encounterSummary、listRecords 和 recordDetail。只在医生展开列表时查询已归档记录，按需加载详情。引用只取归档日期、确诊名称和已确认处方药名，以既往资料写入可编辑的 clinicalInfo.treatmentHistory，清空后不再携带引用内容。三步 AI 共用临床信息，引用前请核对。历史处方不自动添加到本次处方或当前用药。
+- 内部 listArchived 只返回索引信息。正式联调需用真实接诊身份验证病历访问权限，并确认无导诊摘要时返回 404。有权限或服务错误时不得伪造数据。

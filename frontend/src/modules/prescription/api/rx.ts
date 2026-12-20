@@ -28,6 +28,10 @@ export type Revision = {action:string; prescription:PrescriptionDTO; evidence:Tr
 type CaseInput={clinical:ClinicalInfoDTO;diagnosisId:string;drugIds?:string[]}
 export type Review={assessment:string;reviewPoints:string;days?:number|null;route?:string|null}
 export const rx={
+  summary:(id:string)=>call<Model['TriageSummaryDTO']>('/triage/encounters/'+id+'/summary'),
+  archived:(patient:string,page:number)=>call<PageResult<Model['MedicalRecordSummaryDTO']>>(
+    '/records?patientId='+patient+'&status=ARCHIVED&pageNum='+page+'&pageSize=10'),
+  record:(id:string)=>call<Model['RecordResult']>('/records/'+id),
   manual:(body:{encounterId:string;diagnosisId:string;drugIds:string[]},key:string)=>call<PrescriptionDTO>(base+'/manual-drafts','POST',body,key),
   rank:(body:CaseInput)=>call<Match[]>(base+'/ai-recommendations','POST',body),
   compose:(body:CaseInput,key:string)=>call<{prescription:PrescriptionDTO;decision:Review|null}>(base+'/ai-plan','POST',body,key),

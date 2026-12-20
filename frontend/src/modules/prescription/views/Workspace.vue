@@ -4,6 +4,7 @@ import {isAxiosError} from 'axios'
 import type {ClinicalInfoDTO, DiagnosisDTO, EncounterDTO, HealthProfileDTO, PatientDTO,
   PrescriptionDTO, PrescriptionItemDTO, DrugDTO} from '../../../types/shared'
 import {rx,type Check,type Match,type Suggestion} from '../api/rx'
+import RecordHistory from './RecordHistory.vue'
 import RiskGraph from './RiskGraph.vue'
 import EvidencePanel from './EvidencePanel.vue'
 import '../workspace.css'
@@ -109,6 +110,18 @@ function replace(o:PrescriptionDTO){
   choose(o)
   orders.value=[o,...orders.value.filter(x=>x.prescriptionId!==o.prescriptionId)]
 }
+const summaryError=ref('')
+async function prefill(){
+  try{
+    const s=await rx.summary(id)
+    if(s.encounterId!==id){summaryError.value='导诊摘要与本次就诊不匹配，已忽略';return}
+    const symptoms=s.symptoms.map(x=>x.trim()).filter(Boolean).join('、')
+    if(!info.chiefComplaint)info.chiefComplaint=s.chiefComplaint.trim()
+    if(!info.presentIllness&&symptoms)info.presentIllness=[symptoms,s.duration?.trim()].filter(Boolean).join('，')
+  }catch(e){
+    if(!isAxiosError(e)||e.response?.status!==404)summaryError.value='导诊摘要读取失败，请手动录入'
+  }
+}
 function load(){
   return run(async()=>{
     if(!/^[1-9]\d{0,18}$/.test(id))throw Error('就诊编号无效')
@@ -120,6 +133,7 @@ function load(){
     patient.value=p;profile.value=h;dxList.value=dx;orders.value=all
     dxId.value=dx[0]?.diagnosisId??''
     choose(all.find(x=>x.status==='DRAFT')??all[0])
+    if(v.status==='IN_PROGRESS')await prefill()
     visit.value=v
   })
 }
@@ -254,6 +268,9 @@ function save(){
           <h2 class="clinical-title">临床信息</h2>
           <p class="past">既往史　{{profile?.pastHistory||'待核对'}}</p>
           <template v-if="active">
+            <p v-if="summaryError" role="alert">{{summaryError}}</p>
+            <RecordHistory :patient="visit.patientId" :encounter="id" @cite="text=>{info.treatmentHistory=text;suggestions=[]}"/>
+            <label v-if="info.treatmentHistory!==undefined">相关诊疗史<textarea v-model="info.treatmentHistory" @input="suggestions=[]"></textarea></label>
             <label>主诉<input v-model.trim="info.chiefComplaint" @input="suggestions=[]"></label>
             <label>现病史<textarea v-model.trim="info.presentIllness" @input="suggestions=[]"></textarea></label>
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>

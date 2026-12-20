@@ -6,6 +6,7 @@ import com.neuedu.cloudhospital.shared.enums.*;
 import com.neuedu.cloudhospital.shared.api.*;
 import com.neuedu.cloudhospital.modules.prescription.service.*;
 import com.neuedu.cloudhospital.common.result.ApiResponse;
+import com.neuedu.cloudhospital.common.result.PageResult;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -69,6 +70,25 @@ public class ClinicPreview {
     }
     @RestController
     static class Partners {
+        @GetMapping("/api/v1/triage/encounters/{id}/summary")
+        ApiResponse<?> summary(@PathVariable("id") long id){
+            if(id<8750 || id>8799) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
+            return new ApiResponse<>(0,"ok",new TriageSummaryDTO(id,"鼻痒、喷嚏一周",List.of("鼻痒","喷嚏","流清涕"),"一周",301L),"test");
+        }
+        private final MedicalRecordSummaryDTO prior=new MedicalRecordSummaryDTO(510L,500L,102L,201L,RecordStatus.ARCHIVED,1,
+            java.time.OffsetDateTime.parse("2025-04-01T10:00:00+08:00"));
+        @GetMapping("/api/v1/records")
+        ApiResponse<?> records(@RequestParam("patientId") long patient,@RequestParam("pageNum") int page){
+            var rows=patient==102 && page==1?List.of(prior):List.<MedicalRecordSummaryDTO>of();
+            return new ApiResponse<>(0,"ok",new PageResult<>(rows,patient==102?1:0,page,10),"test");
+        }
+        @GetMapping("/api/v1/records/510")
+        ApiResponse<?> prior(){
+            return new ApiResponse<>(0,"ok",Map.of("summary",prior,
+                "clinicalInfo",new ClinicalInfoDTO(500L,"鼻痒","反复鼻痒三天",null,null,null),
+                "diagnoses",List.of(new DiagnosisDTO(501L,500L,"J30.4","过敏性鼻炎",DiagnosisStatus.CONFIRMED)),
+                "prescriptions",List.of(),"assessment","复诊随访"),"test");
+        }
         @GetMapping("/api/v1/encounters/{id}") ApiResponse<?> encounter(@PathVariable("id") long id){return new ApiResponse<>(0,"ok",visit(id),"test");}
         @GetMapping("/api/v1/patients/101") ApiResponse<?> patient(){return new ApiResponse<>(0,"ok",
             new PatientDTO(101L,"MR0001","陈晓宁",Gender.MALE,java.time.LocalDate.of(1998,3,12)),"test");}
