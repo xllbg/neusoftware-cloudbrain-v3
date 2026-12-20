@@ -45,8 +45,10 @@ final class ExternalLabels {
         var preferred=new HashSet<String>();
         for(String term:terms)preferred.addAll(data.search(term));
         var seen=new HashSet<String>();
-        hits.keySet().stream().sorted(Comparator.comparing(code->!preferred.contains(code)))
-            .map(data.products::get).filter(p->seen.add(p.ingredient())).limit(5)
+        // One product per ingredient avoids twelve brands crowding out other options.
+        hits.keySet().stream().sorted(Comparator.<String>comparingInt(code->preferred.contains(code)?0:1)
+                .thenComparingInt(code->data.products.get(code).label().length()))
+            .map(data.products::get).filter(p->seen.add(p.ingredient())).limit(12)
             .forEach(p->db.cacheProduct(p.code(),p.name(),p.spec(),p.unit(),p.ingredient(),p.source()));
     }
 

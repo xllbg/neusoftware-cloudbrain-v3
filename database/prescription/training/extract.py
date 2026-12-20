@@ -46,10 +46,11 @@ for source in rows(args.products):
     if source[1] or source[4] < args.date or source[15] or not source[11] or len(ingredients[license_no]) != 1:
         continue
     item, = ingredients[license_no]
-    if not item[1] or not item[2] or ";;" in source[16] or not re.search("錠|膠囊|乳膏|軟膏|眼液|鼻噴", source[12]):
+    forms = "錠|膠囊|乳膏|軟膏|眼液|鼻噴|糖漿|顆粒|懸液|吸入"
+    if not item[1] or not item[2] or ";;" in source[16] or not re.search(forms, source[12]):
         continue
     key = item[1].upper().split()[0]
-    if key not in meds or not re.fullmatch("[A-Z0-9]+", code) or len(source[11]) > 800:
+    if (not args.extended and key not in meds) or not re.fullmatch("[A-Z0-9]+", code) or len(source[11]) > 800:
         continue
     trade, form, label = map(norm, (source[9],source[12],source[11]))
     if re.search("阴道|栓剂|口腔黏|牙科", form+trade):
@@ -64,8 +65,10 @@ for source in rows(args.products):
         continue
     hits = {dx: match[0] for dx,_,_,keys,pattern in rules
             if key in keys.split(",") and (match := re.search(pattern,label))}
+    ingredient = norm(item[1])
+    generic = meds.get(key, ingredient.split("(")[0].strip().title())[:100]
     bucket[key].append(dict(code=code,license=license_no,trade=trade,original=source[9],
-        english=source[10],form=form,ingredient=item[1],ingredientCode=item[2],generic=meds[key],
+        english=source[10],form=form,ingredient=ingredient[:128],ingredientCode=item[2],generic=generic,
         validThrough=source[4],label=label,hits=hits))
 
 if args.extended:

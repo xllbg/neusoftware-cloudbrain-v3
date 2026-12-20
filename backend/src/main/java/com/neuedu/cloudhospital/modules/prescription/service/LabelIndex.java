@@ -14,7 +14,8 @@ final class LabelIndex {
     private final Map<String,String> searchable=new LinkedHashMap<>();
     private final TrainingIndex directory;
 
-    record Product(String code,String name,String spec,String unit,String ingredient,String source,java.time.LocalDate expiry) {}
+    record Product(String code,String name,String spec,String unit,String ingredient,String source,
+                   java.time.LocalDate expiry,String label) {}
     final Map<String,Product> products=new LinkedHashMap<>();
 
     LabelIndex(Path rules) throws IOException {
@@ -32,24 +33,35 @@ final class LabelIndex {
             searchable.put("TW-"+entry.get("code").asText(),String.join(" ",text,
                     entry.path("generic").asText(),entry.path("ingredient").asText(),
                     entry.path("trade").asText(),entry.path("english").asText()).toLowerCase(Locale.ROOT));
-            String terms=text.replaceFirst("。$","").replaceFirst("^退烧、止痛[(]缓解([^()]+)[)](及暂时性消炎)?$","$1");
-            if(!LIST.matcher(terms).matches() || terms.matches(".*(禁|不适用|不得|除外|慎用|仅限|伴有|引起|所致|预防|治疗|适用|用于).*"))continue;
             if(external!=null){
                 String code=entry.path("code").asText(), generic=entry.path("generic").asText();
                 String form=entry.path("form").asText(), trade=entry.path("trade").asText();
                 String license=entry.path("license").asText(), ingredient=entry.path("ingredient").asText();
                 var expiry=java.time.LocalDate.parse(entry.path("validThrough").asText().replace('/','-'));
-                String name=generic+"·"+trade, spec=form+" · "+ingredient;
+                String name=generic+"·"+trade;
+                int capacity=Math.max(1,126-form.length()-3);
+                String spec=form+" · "+ingredient.substring(0,Math.min(ingredient.length(),capacity));
                 if(!code.matches("[A-Z0-9]{1,60}") || license.isBlank() || license.length()>59 ||
                         generic.isBlank() || ingredient.isBlank() || entry.path("ingredientCode").asText().isBlank() ||
-                        trade.isBlank() || name.length()>128 || spec.length()>128 || !form.matches(".*(锭|胶囊|乳膏|软膏|眼液).*"))continue;
-                String unit=form.contains("膏")?"支":form.contains("眼液")?"瓶":form.contains("胶囊")?"粒":"片";
+                        trade.isBlank() || name.length()>128 || spec.length()>128 ||
+                        !form.matches(".*(锭|胶囊|乳膏|软膏|眼液|鼻喷|糖浆|颗粒|悬液|吸入).*"))continue;
+                String unit=form.contains("膏")?"支":form.matches(".*(液|浆|喷|吸入).*")?"瓶":form.contains("颗粒")?"袋":
+                        form.contains("胶囊")?"粒":"片";
                 String id="TW-"+code;
-                if(products.putIfAbsent(id,new Product(id,name,spec,unit,generic,"TFDA "+license,expiry))!=null)
+                if(products.putIfAbsent(id,new Product(id,name,spec,unit,generic,"TFDA "+license,expiry,text))!=null)
                     throw new IOException("Duplicate TFDA code");
             }
-            for(String term:terms.split("[、,，]"))
-                entries.computeIfAbsent(key(term),k->new LinkedHashMap<>()).put("TW-"+entry.get("code").asText(),text);
+            // Curated labels remain strict. The wider snapshot indexes individual
+            // indication phrases and keeps the full label as qualification context.
+            String terms=external==null?text.replaceFirst("。$","")
+                    .replaceFirst("^退烧、止痛[(]缓解([^()]+)[)](及暂时性消炎)?$","$1"):text;
+            if(external==null && !LIST.matcher(terms).matches())continue;
+            if(external==null && terms.matches(".*(禁|不适用|不得|除外|慎用|仅限|伴有|引起|所致|预防|治疗|适用|用于).*"))continue;
+            for(String term:terms.split("[。；;、,，()（）]")){
+                String normalized=term.strip();
+                if(normalized.length()>=2)
+                    entries.computeIfAbsent(key(normalized),k->new LinkedHashMap<>()).put("TW-"+entry.get("code").asText(),text);
+            }
         }
     }
 
@@ -73,6 +85,15 @@ final class LabelIndex {
 
     Map<String,String> lookup(String code,String name){
         if(!directory.unmapped(code,name))return Map.of();
-        return entries.getOrDefault(key(name),Map.of());
+        var hits=new LinkedHashMap<>(entries.getOrDefault(key(name),Map.of()));
+        if(hits.isEmpty()){
+            var words=List.of(name,name.replaceFirst("^(急性|慢性|原发性|继发性)", ""));
+            for(var product:products.values()){
+                if(words.stream().anyMatch(word->word.length()>=3 && product.label().contains(word))){
+                    hits.put(product.code(),product.label());
+                }
+            }
+        }
+        return hits;
     }
 }

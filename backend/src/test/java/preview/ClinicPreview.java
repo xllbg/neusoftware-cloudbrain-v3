@@ -37,9 +37,18 @@ public class ClinicPreview {
     OpenAiChatModel previewChatModel(@Value("${hospital.ai.base-url}") String url,
                                      @Value("${hospital.ai.api-key}") String key,
                                      @Value("${hospital.ai.model}") String model) {
-        var api = OpenAiApi.builder().baseUrl(url).apiKey(key).build();
+        var http = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofSeconds(5)).build();
+        var requestFactory = new org.springframework.http.client.JdkClientHttpRequestFactory(http);
+        requestFactory.setReadTimeout(java.time.Duration.ofSeconds(30));
+        var api = OpenAiApi.builder().baseUrl(url).apiKey(key)
+                .restClientBuilder(org.springframework.web.client.RestClient.builder().requestFactory(requestFactory))
+                .build();
         return OpenAiChatModel.builder().openAiApi(api)
-                .defaultOptions(OpenAiChatOptions.builder().model(model).build()).build();
+                .defaultOptions(OpenAiChatOptions.builder().model(model).build())
+                // One request gives a bounded wait. A manual retry starts a new request.
+                .retryTemplate(org.springframework.retry.support.RetryTemplate.builder().maxAttempts(1).build())
+                .build();
     }
 
     @Bean SecurityFilterChain loopback(HttpSecurity http) throws Exception {
