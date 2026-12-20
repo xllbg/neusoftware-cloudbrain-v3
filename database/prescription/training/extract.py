@@ -75,6 +75,16 @@ for key, group in sorted(bucket.items()):
         if not covered or row["hits"].keys()-covered:
             selected.append(row)
             covered.update(row["hits"] or ["catalog"])
+# Additional single-ingredient labels selected from the same snapshot.
+supplement = set("""
+DHY05106095909 DHA00202462908 DHY00103400804 DHY00100522502 DHY00104344208
+DHY00102864802 DHY00100262602 DHY00100755201 DHY00102139901 DHY00102649101
+DHA05202654301 DHY00102668307
+""".split())
+for key in sorted(bucket):
+    for row in sorted(bucket[key], key=lambda r: r["code"]):
+        if row["code"] in supplement and not row["hits"] and all(r["code"] != row["code"] for r in selected):
+            selected.append(dict(row,supplement=True))
 if len(set(r["code"] for r in selected)) != len(selected):
     raise ValueError("Duplicate product code")
 if set(dx for r in selected for dx in r["hits"]) != {r[0] for r in rules}:

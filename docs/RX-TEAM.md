@@ -26,7 +26,7 @@ $env:DB_URL = 'jdbc:mysql://127.0.0.1:3306/rx_preview?connectionTimeZone=Asia/Sh
 python database/prescription/init_preview.py --user $env:DB_USERNAME --port 3306
 ```
 
-**初始化只执行一次**。脚本创建新库，导入 001、003 和 127 个药品，遇到同名库会停止。不要在联合库执行，勿重复导入 002、004。以后重新开终端只需重新设置环境变量。命令报错先排查，不要删除已有库。
+**初始化只执行一次**。脚本创建新库，导入 001、003 和 139 个药品，遇到同名库会停止。不要在联合库执行，勿重复导入 002、004。以后重新开终端只需重新设置环境变量。命令报错先排查，不要删除已有库。
 
 ```powershell
 Set-Location frontend
@@ -84,3 +84,15 @@ git push -u origin HEAD
 - /prescription/8701 有病历但没有导诊摘要。/prescription/8801 两者皆无。没有摘要时允许手动录入。摘要的就诊编号与路由不符时不回填。
 - 使用 encounterSummary、listRecords 和 recordDetail。只在医生展开列表时查询已归档记录，按需加载详情。引用只取归档日期、确诊名称和已确认处方药名，以既往资料写入可编辑的 clinicalInfo.treatmentHistory，清空后不再携带引用内容。三步 AI 共用临床信息，引用前请核对。历史处方不自动添加到本次处方或当前用药。
 - 内部 listArchived 只返回索引信息。正式联调需用真实接诊身份验证病历访问权限，并确认无导诊摘要时返回 404。有权限或服务错误时不得伪造数据。
+
+## AI 推荐与旧演练库升级
+
+从仓库根目录运行以下命令，端口和用户名使用自己的本机配置。仅供已有 127 个产品的 rx_preview 库。新建库已包含补充产品。脚本按产品代码补缺，保留已有数据，不覆盖禁用项。更新后重启独立预览。
+
+```powershell
+python database/prescription/training/seed.py --supplement | mysql --host=127.0.0.1 --port=3306 --user=$env:DB_USERNAME --password --default-character-set=utf8mb4 rx_preview
+```
+
+AI 推荐最多两轮检索，每轮最多四个词。独立预览用模型工具请求，联合骨架仅提供文本客户端时由模型返回检索词。后端检查本地说明书、成分及产品目录，再与诊断证据、风险审核通过的药品取交集。关键词漏检时保留有确切依据的候选，再由模型排序。关键词命中本身不能证明药品适用。无依据时停止推荐。推荐与排序可能分别产生模型费用。
+
+回归时使用虚构病例。眩晕可检验新产品检索，牙齿疼痛可检验同义词、处方草稿和图谱复查，单独乏力应提示缺少依据。演练库未覆盖全部适应证、相互作用或用法用量。

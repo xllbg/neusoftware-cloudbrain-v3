@@ -17,6 +17,10 @@ def literal(value):
 print("START TRANSACTION;")
 for line in (root/"catalog.jsonl").read_text(encoding="utf8").splitlines():
     row = json.loads(line)
+    if "--supplement" in sys.argv and not row.get("supplement"):
+        continue
+    if "--supplement" in sys.argv and row["hits"]:
+        raise ValueError("Expected label-only product")
     form = row["form"]
     unit = "支" if "膏" in form else "瓶" if "眼液" in form else "粒" if "胶囊" in form else "片"
     name = row["generic"]+"·"+row["trade"]
@@ -25,8 +29,10 @@ for line in (root/"catalog.jsonl").read_text(encoding="utf8").splitlines():
         raise ValueError(name)
     seen.add(name)
     values = [key,name,form+" · "+row["ingredient"],unit,row["generic"],"TFDA "+row["license"]]
-    print("INSERT INTO rx_drug(drug_code,name,specification,unit,ingredient,source_version) VALUES ("+
-          ",".join(map(literal,values))+");")
+    print("INSERT INTO rx_drug(drug_code,name,specification,unit,ingredient,source_version) SELECT "+
+          ",".join(map(literal,values)) +
+          (" WHERE DATABASE()='rx_preview' AND NOT EXISTS (SELECT 1 FROM rx_drug WHERE drug_code="+literal(key)+")"
+           if "--supplement" in sys.argv else "")+";")
     print("SET @drug=LAST_INSERT_ID();")
     for code, phrase in row["hits"].items():
         if not phrase or phrase not in row["label"]:

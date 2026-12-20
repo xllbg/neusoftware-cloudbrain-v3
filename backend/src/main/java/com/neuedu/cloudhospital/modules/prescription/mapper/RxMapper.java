@@ -13,6 +13,8 @@ public interface RxMapper {
 
     @Select(DRUG + "and (drug_code=#{q} or locate(#{q},name)>0 or locate(#{q},ingredient)>0 or locate(#{q},specification)>0) order by id limit 50")
     List<Drug> search(String q);
+    @Select("<script>"+DRUG+" and drug_code in <foreach collection='codes' item='code' open='(' separator=',' close=')'>#{code}</foreach> order by id</script>")
+    List<Drug> byCodes(@Param("codes") List<String> codes);
     @Select("""
         select ingredient,source_version from rx_drug where id=#{id} and enabled
         union all

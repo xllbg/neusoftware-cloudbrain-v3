@@ -23,6 +23,10 @@ public class SafetyReview {
         if(!path.isBlank())labels=new LabelIndex(java.nio.file.Path.of(path));
     }
 
+    public List<String> searchLabels(String keyword){
+        return labels==null?List.of():labels.search(keyword);
+    }
+
     public Map<String,String> labels(DiagnosisDTO dx){
         return labels==null?Map.of():labels.lookup(dx.diagnosisCode(),dx.diagnosisName());
     }
