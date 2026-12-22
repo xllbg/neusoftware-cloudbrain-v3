@@ -7,6 +7,7 @@ import {rx,type Check,type Match,type Suggestion,type AiReview} from '../api/rx'
 import RecordHistory from './RecordHistory.vue'
 import RiskGraph from './RiskGraph.vue'
 import EvidencePanel from './EvidencePanel.vue'
+import {normalizeQuantity,validQuantity,calculateQuantity,sumQuantities} from './quantity'
 import '../workspace.css'
 import knownDiagnoses from './diagnoses.json'
 
@@ -40,17 +41,6 @@ async function lookupSpecification(item:PrescriptionItemDTO){
   } catch { /* Catalog data is optional for viewing historical prescriptions. */ }
 }
 const expanded=ref<string>()
-const quantityPattern=/^\d{1,9}(\.\d{1,3})?$/
-const validQuantity=(value:string)=>quantityPattern.test(value)&&Number(value)>0
-function normalizeQuantity(value:string){
-  let text=value.trim().replace(/[０-９]/g,c=>String(c.charCodeAt(0)-0xff10)).replace(/．/g,'.')
-  if(text.startsWith('.'))text='0'+text
-  if(!/^\d{1,9}(\.\d{0,3})?$/.test(text))return text
-  const [integer,fraction='']=text.split('.')
-  const whole=integer.replace(/^0+(?=\d)/,'')
-  const decimal=fraction.replace(/0+$/,'')
-  return decimal?whole+'.'+decimal:whole
-}
 const manualTotals=new WeakSet<PrescriptionItemDTO>()
 function updateUsage(row:PrescriptionItemDTO,field:string){
   check.value=undefined
@@ -68,16 +58,15 @@ function updateUsage(row:PrescriptionItemDTO,field:string){
     return
   }
   if(!dose||dose[2]!==row.unit||!freq||!days){row.quantity='';return}
-  const total=Math.round(Number(dose[1])*1000)*Number(freq[1])*Number(days[1])/1000
-  row.quantity=validQuantity(String(total))?String(total):''
+  row.quantity=calculateQuantity(dose[1],freq[1],days[1])??''
 }
 const totals=computed(()=>{
-  const groups=new Map<string,number>()
+  const groups=new Map<string,string[]>()
   for(const {unit,quantity} of lines.value){
     if(!validQuantity(quantity))return '总量待填写'
-    groups.set(unit,(groups.get(unit)??0)+Math.round(Number(quantity)*1000))
+    groups.set(unit,[...(groups.get(unit)??[]),quantity])
   }
-  return [...groups].map(([unit,total])=>total/1000+' '+unit).join(' · ')
+  return [...groups].map(([unit,values])=>sumQuantities(values)+' '+unit).join(' · ')
 })
 const graph=ref<InstanceType<typeof RiskGraph>>()
 const focusName=ref('')
@@ -514,7 +503,7 @@ function save(){
                     <td>{{i+1}}</td>
                     <td><button class="drug-link" @click="focusName=line.drugName;graph?.pick(line.drugName)">{{line.drugName}}</button><span class="spec">{{specifications[line.drugId]}}</span></td>
                     <td>{{[line.route,line.dosage,line.frequency,line.duration].filter(Boolean).join(' · ')||'待填写'}}</td>
-                    <td>{{validQuantity(line.quantity)?Number(line.quantity)+' '+line.unit:'待填写'}}</td>
+                    <td>{{validQuantity(line.quantity)?normalizeQuantity(line.quantity)+' '+line.unit:'待填写'}}</td>
                     <td v-if="editing">
                       <button :aria-expanded="expanded===line.drugId" @click="expanded=expanded===line.drugId?undefined:line.drugId">{{expanded===line.drugId?'收起':'编辑'}}</button>
                       <button class="remove" @click="lines.splice(i,1);check=undefined">移除</button>
