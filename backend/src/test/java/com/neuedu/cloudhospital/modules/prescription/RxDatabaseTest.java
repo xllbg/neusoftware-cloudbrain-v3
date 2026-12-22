@@ -194,7 +194,7 @@ class RxDatabaseTest {
 
     @Test void reviewedMultiDrugDraftCanBeConfirmed() throws Exception {
         if(db.exact("LAB-481").isEmpty()){
-            var source=java.nio.file.Files.readString(java.nio.file.Path.of("../database/prescription/004_graph_demo.sql"))
+            var source=java.nio.file.Files.readString(java.nio.file.Path.of("src/test/resources/prescription/004_graph_demo.sql"))
                     .replace("START TRANSACTION;","").replace("COMMIT;","");
             jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection->{
                 // Keep fixture writes inside the test transaction.
@@ -216,6 +216,8 @@ class RxDatabaseTest {
         });
         var draft=assistant.compose(input,"multi-draft").prescription();
         assertEquals(2,draft.items().size());
+        doReturn("[{\"decision\":\"PASS\",\"findings\":[]}]").when(model).call(anyString());
+        assertEquals("PASS",assistant.aiReview(draft.prescriptionId(),draft.version(),clinical).decision());
         when(model.call(any(Prompt.class))).thenReturn(requestSave(draft.prescriptionId()));
         var saved=assistant.save(draft.prescriptionId(),new Confirm(draft.version(),true),"multi-confirm");
         assertEquals(PrescriptionStatus.CONFIRMED,saved.status());
@@ -224,7 +226,7 @@ class RxDatabaseTest {
 
     @Test void recomposeUpdatesExistingDraftAndRejectsStaleVersion() throws Exception {
         var diagnosis=workflow.diagnose(new Diagnosis(601L,"LAB48","模拟诊断",true),"redo-dx");
-        var fixture=new org.springframework.core.io.FileSystemResource("../database/prescription/004_graph_demo.sql");
+        var fixture=new org.springframework.core.io.FileSystemResource("src/test/resources/prescription/004_graph_demo.sql");
         var source=java.nio.file.Files.readString(fixture.getFile().toPath())
                 .replace("START TRANSACTION;","").replace("COMMIT;","");
         jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection->{
