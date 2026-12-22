@@ -44,4 +44,9 @@ public final class TrainingIndex {
     public boolean matches(String code,String name) {
         return code.equals(byName.get(key(name)));
     }
+
+    public boolean knowsName(String name) {
+        return byName.containsKey(key(name));
+    }
+
 }

@@ -19,8 +19,6 @@ for line in (root/"catalog.jsonl").read_text(encoding="utf8").splitlines():
     row = json.loads(line)
     if "--supplement" in sys.argv and not row.get("supplement"):
         continue
-    if "--supplement" in sys.argv and row["hits"]:
-        raise ValueError("Expected label-only product")
     form = row["form"]
     unit = "支" if "膏" in form else "瓶" if "眼液" in form else "粒" if "胶囊" in form else "片"
     name = row["generic"]+"·"+row["trade"]
@@ -34,6 +32,9 @@ for line in (root/"catalog.jsonl").read_text(encoding="utf8").splitlines():
           (" WHERE DATABASE()='rx_preview' AND NOT EXISTS (SELECT 1 FROM rx_drug WHERE drug_code="+literal(key)+")"
            if "--supplement" in sys.argv else "")+";")
     print("SET @drug=LAST_INSERT_ID();")
+    # Existing databases receive supplement associations through the separate migration.
+    if "--supplement" in sys.argv:
+        continue
     for code, phrase in row["hits"].items():
         if not phrase or phrase not in row["label"]:
             raise ValueError(code)

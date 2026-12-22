@@ -68,6 +68,7 @@ class RxDatabaseTest {
     @Autowired EncounterApi visits;
     @Autowired HealthProfileQueryApi profiles;
     @Autowired MedicalRecordQueryApi records;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     private long dx;
     private PrescriptionItemDTO item(String code) {
         var drug=db.search(code).get(0);
@@ -189,6 +190,163 @@ class RxDatabaseTest {
     @Test void recommendationsExcludeUncoveredCombinations() {
         when(profiles.getHealthProfile(101L)).thenReturn(new HealthProfileDTO(101L,null,List.of(),List.of("DEMO-A")));
         assertTrue(assistant.recommend(new Plan(601L,dx)).isEmpty());
+    }
+
+    @Test void reviewedMultiDrugDraftCanBeConfirmed() throws Exception {
+        if(db.exact("LAB-481").isEmpty()){
+            var source=java.nio.file.Files.readString(java.nio.file.Path.of("../database/prescription/004_graph_demo.sql"))
+                    .replace("START TRANSACTION;","").replace("COMMIT;","");
+            jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection->{
+                // Keep fixture writes inside the test transaction.
+                org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
+                        new org.springframework.core.io.ByteArrayResource(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                return null;
+            });
+        }
+        var diagnosis=workflow.diagnose(new Diagnosis(601L,"LAB48","模拟诊断",true),"multi-dx");
+        var first=item("LAB-481");
+        var second=item("LAB-484");
+        var clinical=new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,"模拟检查",null);
+        var input=new RxAssistant.CaseInput(clinical,diagnosis.diagnosisId(),List.of(first.drugId(),second.drugId()));
+        when(model.call(anyString())).thenAnswer(call->{
+            assertTrue(call.<String>getArgument(0).contains("\"combination\":{\"risk\":\"PASS\""));
+            return json.writeValueAsString(List.of(
+                    new RxAssistant.Decision(first.drugId(),"模拟依据甲",null,"模拟用量",1,"模拟途径",1,1),
+                    new RxAssistant.Decision(second.drugId(),"模拟依据乙",null,"模拟用量",1,"模拟途径",1,1)));
+        });
+        var draft=assistant.compose(input,"multi-draft").prescription();
+        assertEquals(2,draft.items().size());
+        when(model.call(any(Prompt.class))).thenReturn(requestSave(draft.prescriptionId()));
+        var saved=assistant.save(draft.prescriptionId(),new Confirm(draft.version(),true),"multi-confirm");
+        assertEquals(PrescriptionStatus.CONFIRMED,saved.status());
+        assertEquals(2,saved.items().size());
+    }
+
+    @Test void recomposeUpdatesExistingDraftAndRejectsStaleVersion() throws Exception {
+        var diagnosis=workflow.diagnose(new Diagnosis(601L,"LAB48","模拟诊断",true),"redo-dx");
+        var fixture=new org.springframework.core.io.FileSystemResource("../database/prescription/004_graph_demo.sql");
+        var source=java.nio.file.Files.readString(fixture.getFile().toPath())
+                .replace("START TRANSACTION;","").replace("COMMIT;","");
+        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection->{
+            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
+                    new org.springframework.core.io.ByteArrayResource(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            return null;
+        });
+        var first=item("LAB-481");
+        var second=item("LAB-484");
+        var initial=workflow.draft(new Plan(601L,diagnosis.diagnosisId()),List.of(first),"redo-original");
+        var clinical=new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,"模拟检查",null);
+        var input=new RxAssistant.CaseInput(clinical,diagnosis.diagnosisId(),List.of(second.drugId()));
+        when(model.call(anyString())).thenReturn(json.writeValueAsString(List.of(
+                new RxAssistant.Decision(second.drugId(),"模拟依据",null,"模拟用量",1,"模拟途径",1,1))));
+        var updated=assistant.recompose(input,"redo",initial.prescriptionId(),initial.version()).prescription();
+        assertEquals(initial.prescriptionId(),updated.prescriptionId());
+        assertEquals(initial.version()+1,updated.version());
+        assertEquals(second.drugId(),updated.items().get(0).drugId());
+        assertEquals(409,assertThrows(RxFailure.class,()->assistant.recompose(input,"stale",
+                initial.prescriptionId(),initial.version())).status);
+    }
+
+    @Test void searchesGenericNameAndTabletFormAcrossProductNames() {
+        db.cacheProduct("TEST-SEARCH-LORA","氯雷他定·虚构商品锭","锭剂","片","氯雷他定","教学来源");
+        db.cacheProduct("TEST-SEARCH-DESLORA","地氯雷他定·虚构商品锭","锭剂","片","地氯雷他定","教学来源");
+        db.cacheProduct("TEST-SEARCH-SYRUP","氯雷他定·虚构糖浆","糖浆剂","瓶","氯雷他定","教学来源");
+        var matches=assistant.searchDrugKnowledge("氯雷他定片");
+        assertTrue(matches.stream().anyMatch(d->d.drugCode().equals("TEST-SEARCH-LORA")));
+        assertFalse(matches.stream().anyMatch(d->d.drugCode().equals("TEST-SEARCH-DESLORA")||d.drugCode().equals("TEST-SEARCH-SYRUP")));
+    }
+
+    @Test void uncertainCandidateReachesAiAndCanBecomeDraft() throws Exception {
+        when(profiles.getHealthProfile(101L)).thenReturn(new HealthProfileDTO(101L,null,null,List.of()));
+        db.cacheProduct("TEST-UNCERTAIN","模拟药物甲","模拟规格","片","模拟成分甲","教学来源");
+        var drug=db.exact("TEST-UNCERTAIN").get(0);
+        jdbc.update("insert into rx_indication(diagnosis_code,drug_id,allowed,reason) values(?,?,true,?)",
+                "DEMO01",drug.id(),"虚构关联记录");
+        var clinical=new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,"模拟检查",null);
+        var input=new RxAssistant.CaseInput(clinical,dx,List.of(drug.id()));
+        when(model.call(anyString())).thenReturn(
+                json.writeValueAsString(List.of(new RxAssistant.Ranking(drug.id(),"模拟理由"))),
+                json.writeValueAsString(List.of(new RxAssistant.Decision(drug.id(),"模拟依据",null,"模拟用量",1,"模拟途径",1,1))));
+        var recommendations=assistant.rank(input);
+        assertEquals(drug.id(),recommendations.get(0).drug().drugId().longValue());
+        verify(model).call(org.mockito.ArgumentMatchers.<String>argThat(prompt->prompt.contains("缺少过敏史") && prompt.contains("模拟成分甲")));
+        var draft=assistant.compose(input,"uncertain-draft").prescription();
+        assertEquals(drug.id(),draft.items().get(0).drugId().longValue());
+        assertEquals(DrugRisk.UNKNOWN,workflow.check(new Check(601L,dx,draft.items())).risk());
+    }
+
+    @Test void aiApprovalIsBoundToPrescriptionVersionAndProfile() {
+        db.cacheProduct("TEST-REVIEW","模拟审核药","模拟规格","片","模拟成分","教学来源");
+        var drug=db.exact("TEST-REVIEW").get(0);
+        var line=new PrescriptionItemDTO(drug.id(),drug.name(),"模拟用量","每日一次","口服","一天",BigDecimal.ONE,drug.unit());
+        var draft=workflow.draft(new Plan(601L,dx),List.of(line),"review-draft");
+        var clinical=new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,"模拟检查",null);
+        assertThrows(RxFailure.class,()->workflow.confirm(draft.prescriptionId(),new Confirm(1,true),"no-review"));
+        when(model.call(anyString())).thenReturn("[{\"decision\":\"UNKNOWN\",\"findings\":[]}]");
+        assertEquals("UNKNOWN",assistant.aiReview(draft.prescriptionId(),1,clinical).decision());
+        assertThrows(RxFailure.class,()->workflow.confirm(draft.prescriptionId(),new Confirm(1,true),"unknown-review"));
+        when(model.call(anyString())).thenReturn("[{\"decision\":\"PASS\",\"findings\":[{\"drugs\":[\"模拟审核药\"],\"reason\":\"存在冲突\"}]}]");
+        assertEquals("UNKNOWN",assistant.aiReview(draft.prescriptionId(),1,clinical).decision());
+        assertThrows(RxFailure.class,()->workflow.confirm(draft.prescriptionId(),new Confirm(1,true),"contradictory-review"));
+        when(model.call(anyString())).thenReturn("[{\"decision\":\"PASS\",\"findings\":[]}]");
+        assertEquals("PASS",assistant.aiReview(draft.prescriptionId(),1,clinical).decision());
+        var changed=workflow.edit(draft.prescriptionId(),new Edit(1,List.of(line)));
+        assertThrows(RxFailure.class,()->workflow.confirm(changed.prescriptionId(),new Confirm(2,true),"old-review"));
+        assertEquals("PASS",assistant.aiReview(changed.prescriptionId(),2,clinical).decision());
+        when(profiles.getHealthProfile(101L)).thenReturn(new HealthProfileDTO(101L,"病史变更",List.of(),List.of()));
+        assertThrows(RxFailure.class,()->workflow.confirm(changed.prescriptionId(),new Confirm(2,true),"old-profile"));
+        assertEquals("PASS",assistant.aiReview(changed.prescriptionId(),2,clinical).decision());
+        assertEquals(PrescriptionStatus.CONFIRMED,workflow.confirm(changed.prescriptionId(),new Confirm(2,true),"approved").status());
+    }
+
+    @Test @EnabledIfEnvironmentVariable(named="RX_REAL_AI",matches="true")
+    void liveModelReviewsVirtualPrescription() {
+        var api=org.springframework.ai.openai.api.OpenAiApi.builder()
+                .baseUrl("https://api.deepseek.com").apiKey(System.getenv("DEEPSEEK_API_KEY")).build();
+        var real=org.springframework.ai.openai.OpenAiChatModel.builder().openAiApi(api)
+                .defaultOptions(org.springframework.ai.openai.OpenAiChatOptions.builder()
+                        .model(System.getenv("DEEPSEEK_MODEL")).build()).build();
+        var responseReceived=new java.util.concurrent.atomic.AtomicBoolean();
+        when(model.call(anyString())).thenAnswer(call->{
+            var response=real.call(call.<String>getArgument(0));
+            responseReceived.set(true);
+            return response;
+        });
+        db.cacheProduct("TEST-LIVE-REVIEW","虚构药物甲","虚构规格","片","虚构成分甲","教学来源");
+        var drug=db.exact("TEST-LIVE-REVIEW").get(0);
+        var line=new PrescriptionItemDTO(drug.id(),drug.name(),"模拟用量","每日一次","口服","一天",BigDecimal.ONE,drug.unit());
+        var draft=workflow.draft(new Plan(601L,dx),List.of(line),"live-review");
+        var clinical=new ClinicalInfoDTO(601L,"虚构主诉","虚构病史",null,"虚构检查",null);
+        var result=assistant.aiReview(draft.prescriptionId(),1,clinical);
+        assertTrue(responseReceived.get(),"未取得真实模型响应");
+        assertTrue(List.of("PASS","WARNING","BLOCK","UNKNOWN").contains(result.decision()));
+        assertEquals("AI_"+result.decision(),db.latestAuditRisk(draft.prescriptionId(),1));
+    }
+
+    @Test void verifiedAliasIsReusedWhenComposingTheDraft() throws Exception {
+        var index=new TrainingIndex(java.nio.file.Path.of("../database/prescription/training/rules.txt"));
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(assistant,"training");
+        org.springframework.test.util.ReflectionTestUtils.setField(assistant,"training",index);
+        try {
+            db.cacheProduct("TW-ALIAS-DEMO","模拟别名药","模拟规格","片","模拟成分","教学来源");
+            long drugId=db.exact("TW-ALIAS-DEMO").get(0).id();
+            jdbc.update("insert into rx_indication(diagnosis_code,drug_id,allowed,reason) values(?,?,true,?)",
+                    "B35.3",drugId,"虚构关联记录");
+            long id=workflow.diagnose(new Diagnosis(601L,"B35.3","未收录的演练病名",true),"alias-dx").diagnosisId();
+            var clinical=new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,null,null);
+            when(model.call(anyString())).thenReturn("[{\"terms\":[\"头痛\",\"足癣\"]}]",
+                    json.writeValueAsString(List.of(new RxAssistant.Ranking(drugId,"模拟理由"))),
+                    json.writeValueAsString(List.of(new RxAssistant.Decision(drugId,"模拟理由",null,
+                            "模拟用量",1,"模拟途径",1,1))));
+            var recommended=assistant.rank(new RxAssistant.CaseInput(clinical,id,List.of()));
+            assertEquals(drugId,recommended.get(0).drug().drugId().longValue());
+            assertEquals("足癣",db.diagnosisAlias(id));
+            var draft=assistant.compose(new RxAssistant.CaseInput(clinical,id,List.of(drugId)),"alias-draft");
+            assertEquals(drugId,draft.prescription().items().get(0).drugId().longValue());
+            verify(model,times(3)).call(anyString());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(assistant,"training",previous);
+        }
     }
     @Test void pathEvaluation() {
         var graph=new SafetyReview(db);

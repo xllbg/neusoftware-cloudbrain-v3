@@ -40,3 +40,7 @@ E78.0 高胆固醇血症 单纯性高胆固醇血症 ATORVASTATIN 高胆固醇�
 D50.9 缺铁性贫血 铁缺乏性贫血 FERROUS 铁缺乏性贫血
 M19.9 骨关节炎 骨性关节炎 IBUPROFEN,CELECOXIB 骨关节炎
 M10.9 痛风 痛风未特指 ALLOPURINOL 痛风症
+M06.9 类风湿性关节炎 类风湿关节炎 CELECOXIB 类风湿性关节炎
+B02.9 带状疱疹 带状疱疹未特指 FAMCICLOVIR 带状疱疹
+N40 良性前列腺增生 良性前列腺肥大 FINASTERIDE 良性前列腺增生
+I20.9 心绞痛 狭心症 ATENOLOL 心绞痛

@@ -44,6 +44,12 @@ public interface RxMapper {
     @Select(DRUG + "and (drug_code=#{value} or name=#{value}) limit 2") List<Drug> exact(String value);
     @Select(DRUG + "and id in (select drug_id from rx_indication where diagnosis_code=#{code} and allowed) order by id")
     List<Drug> candidates(String code);
+    @Select("select alias_name from rx_diagnosis_alias where diagnosis_id=#{diagnosisId}")
+    String diagnosisAlias(long diagnosisId);
+
+    @Insert("insert into rx_diagnosis_alias(diagnosis_id,alias_name) values(#{diagnosisId},#{alias}) "
+            + "on duplicate key update alias_name=alias_name")
+    void rememberDiagnosisAlias(@Param("diagnosisId") long diagnosisId,@Param("alias") String alias);
     @Select("select if(allowed,'PASS','BLOCK'),reason from rx_indication where diagnosis_code=#{code} and drug_id=#{drug}")
     Rule indication(@Param("code") String code, @Param("drug") long drug);
     @Select("select risk,reason from rx_interaction where drug_a_id=#{a} and drug_b_id=#{b}")
@@ -86,4 +92,6 @@ public interface RxMapper {
     void audit(@Param("id") long id,@Param("version") int version,@Param("risk") String risk,@Param("findings") String findings);
     @Select("select risk from rx_safety_check where prescription_id=#{id} and version=#{version} order by id desc limit 1")
     String latestAuditRisk(@Param("id") long id,@Param("version") int version);
+    @Select("select cast(findings as char) from rx_safety_check where prescription_id=#{id} and version=#{version} order by id desc limit 1")
+    String latestAuditFindings(@Param("id") long id,@Param("version") int version);
 }

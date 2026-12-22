@@ -3,11 +3,12 @@ import {computed,ref,watch,nextTick,onUnmounted} from 'vue'
 import {layout,route,type Vertex,type Point} from './riskLayout'
 import {rx,type Trace,type AiReview} from '../api/rx'
 import type {PrescriptionDTO,PrescriptionItemDTO} from '../../../types/shared'
+import {showEvidencePath} from './evidenceDisplay'
 
 const props=defineProps<{order:PrescriptionDTO;patient:string;diagnosis:string;dirty:boolean;lines:PrescriptionItemDTO[];refresh:number;aiReview?:AiReview}>()
 const emit=defineEmits<{locate:[name:string];summary:[risk:Trace['risk']|undefined]}>()
 const trace=ref<Trace>(), failure=ref(false), folded=ref(false)
-const labels={PASS:'已核对',UNKNOWN:'资料不足',BLOCK:'拦截',WARNING:'警告'}
+const labels={PASS:'已核对',UNKNOWN:'待核对',BLOCK:'拦截',WARNING:'警告'}
 watch(()=>[props.order.prescriptionId,props.order.version,props.dirty,props.refresh],async(_,__,onCleanup)=>{
   let valid=true
   onCleanup(()=>{valid=false})
@@ -18,20 +19,21 @@ watch(()=>[props.order.prescriptionId,props.order.version,props.dirty,props.refr
   if(props.dirty)return
   try{
     const data=await rx.evidence(props.order.prescriptionId,props.order.version)
-    if(valid){trace.value=data;emit('summary',data.risk)}
+    if(valid)trace.value=data
   }catch{if(valid)failure.value=true}
 },{immediate:true})
 
 const risksOnly=ref(false),selected=ref('')
 const positions=ref<Record<string,Point>>({})
 const paths=computed<ReadonlyArray<Trace['paths'][number]>>(()=>{
-  const rule=trace.value?.paths??[]
-  const reviewed=props.aiReview?.decision==='PASS'?rule.map(p=>p.risk==='UNKNOWN'?{...p,risk:'PASS' as const}:p):rule
-  if(props.aiReview?.decision!=='WARNING')return reviewed
+  const rule=(trace.value?.paths??[]).filter(showEvidencePath)
+  const reviewed=rule
+  if(props.aiReview?.decision!=='WARNING' && props.aiReview?.decision!=='BLOCK')return reviewed
+  const severity=props.aiReview.decision
   const ai=props.aiReview.findings.flatMap(f=>{
     const drugs=f.drugs.filter(name=>props.lines.some(x=>x.drugName===name))
     if(!drugs.length)return []
-    return [{risk:'WARNING' as const,nodes:drugs.length>1?[drugs[0],'AI审核',drugs[1]]:[drugs[0],'AI审核',f.reason],
+    return [{risk:severity,nodes:drugs.length>1?[drugs[0],'AI审核',drugs[1]]:[drugs[0],'AI审核',f.reason],
       reason:f.reason,source:'AI 复核'}]
   })
   return [...reviewed,...ai]
@@ -40,8 +42,14 @@ const warnings=computed(()=>paths.value.filter(p=>p.risk!=='PASS'))
 const overallRisk=computed(()=>{
   if(props.aiReview?.decision==='PASS')return 'PASS' as const
   if(props.aiReview?.decision==='WARNING')return 'WARNING' as const
-  return trace.value?.risk
+  if(props.aiReview?.decision==='BLOCK')return 'BLOCK' as const
+  if(props.aiReview?.decision==='UNKNOWN')return 'UNKNOWN' as const
+  if(warnings.value.some(p=>p.risk==='BLOCK'))return 'BLOCK' as const
+  if(warnings.value.some(p=>p.risk==='UNKNOWN'))return 'UNKNOWN' as const
+  if(warnings.value.some(p=>p.risk==='WARNING'))return 'WARNING' as const
+  return undefined
 })
+watch(overallRisk,risk=>emit('summary',risk),{immediate:true})
 const drugs=computed(()=>props.lines.map(i=>i.drugName))
 const windowHeight=ref(window.innerHeight)
 const customHeight=ref<number>()
@@ -144,7 +152,7 @@ const findings=computed(()=>warnings.value.map(p=>({
        @keydown.home.prevent="customHeight=undefined"></div>
   <div class="graph-head">
     <h2>用药关系图</h2>
-    <span v-if="trace" :class="overallRisk">{{warnings.length?warnings.length+' 项待核对':'已核对'}}</span>
+    <span v-if="trace" :class="overallRisk">{{warnings.length?warnings.length+' 项待核对':aiReview?.decision==='PASS'?'AI 检查通过':'关系展示'}}</span>
     <div class="controls">
       <template v-if="paths.length && !folded">
         <div class="switch">

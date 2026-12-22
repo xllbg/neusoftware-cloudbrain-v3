@@ -4,7 +4,7 @@ import type { ApiResponse, PageResult, DiagnosisDTO, PrescriptionDTO, Prescripti
 
 type Model = components['schemas']
 export type Check = Model['SafetyResult']
-export type AiReview = {decision:'PASS'|'WARNING'|'UNKNOWN';findings:{drugs:string[];reason:string}[]}
+export type AiReview = {decision:'PASS'|'WARNING'|'BLOCK'|'UNKNOWN';findings:{drugs:string[];reason:string}[]}
 export type Match = Model['DrugMatch']
 export type Suggestion = Model['DiagnosisSuggestion']
 
@@ -37,6 +37,7 @@ export const rx={
   manual:(body:{encounterId:string;diagnosisId:string;drugIds:string[]},key:string)=>call<PrescriptionDTO>(base+'/manual-drafts','POST',body,key),
   rank:(body:CaseInput)=>call<Match[]>(base+'/ai-recommendations','POST',body),
   compose:(body:CaseInput,key:string)=>call<{prescription:PrescriptionDTO;decision:Review|null;usage?:Usage}>(base+'/ai-plan','POST',body,key),
+  recompose:(id:string,version:number,input:CaseInput,key:string)=>call<{prescription:PrescriptionDTO;decision:Review|null;usage?:Usage}>(base+'/'+id+'/ai-plan','POST',{version,input},key),
   evidence:(id:string,version:number)=>call<Trace>(base+'/'+id+'/evidence?version='+version),
   history:(id:string)=>call<Revision[]>(base+'/'+id+'/revisions'),
   encounter:(id:string)=>call<EncounterDTO>('/encounters/'+id),

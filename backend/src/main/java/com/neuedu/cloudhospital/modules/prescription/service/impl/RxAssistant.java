@@ -134,13 +134,17 @@ public class RxAssistant {
         return workflow.check(request);
     }
 
-    private record EvidenceCandidate(DrugDTO drug,List<com.neuedu.cloudhospital.modules.prescription.vo.ReviewEvidence.Path> paths) {}
+    private record EvidenceCandidate(DrugDTO drug,String ingredient,List<com.neuedu.cloudhospital.modules.prescription.entity.RxRows.Ingredient> ingredients,List<com.neuedu.cloudhospital.modules.prescription.vo.ReviewEvidence.Path> paths) {}
 
     private List<EvidenceCandidate> retrieve(Plan req) {
         return retrieve(req,false);
     }
 
     private List<EvidenceCandidate> retrieve(Plan req,boolean explain) {
+        return retrieve(req,explain,false);
+    }
+
+    private List<EvidenceCandidate> retrieve(Plan req,boolean explain,boolean includeUncertain) {
         var dx=workflow.diagnosis(req.encounterId(),req.diagnosisId());
         var profile=access.profile(access.read(req.encounterId()));
         var accepted=new ArrayList<EvidenceCandidate>();
@@ -150,14 +154,19 @@ public class RxAssistant {
                 .filter(d->proof.containsKey(d.drugCode())).toList();
         String label=dx.diagnosisName()+"（"+dx.diagnosisCode()+"）";
         if(explain) require(!indexed.isEmpty(),422,"药库和说明书中未找到可核实的"+label+"用药依据，本次未推荐药品");
+        boolean knownName=training!=null && training.matches(dx.diagnosisCode(),dx.diagnosisName());
+        if(training!=null && !knownName && proof.isEmpty() &&
+                indexed.stream().anyMatch(d->d.drugCode().startsWith("TW-"))){
+            var alias=db.diagnosisAlias(dx.diagnosisId());
+            knownName=alias!=null && training.matches(dx.diagnosisCode(),alias);
+        }
         boolean matched=false;
         for(var d:indexed) {
-            if (!proof.containsKey(d.drugCode()) && d.drugCode().startsWith("TW-") && (training==null ||
-                    !training.matches(dx.diagnosisCode(),dx.diagnosisName()))) continue;
+            if (!proof.containsKey(d.drugCode()) && d.drugCode().startsWith("TW-") && !knownName) continue;
             matched=true;
             var evidence=review.retrieve(dx.diagnosisCode(),profile,d,proof);
-            if(evidence.risk()==DrugRisk.PASS)
-                accepted.add(new EvidenceCandidate(d.dto(),evidence.paths()));
+            if(includeUncertain || evidence.risk()==DrugRisk.PASS)
+                accepted.add(new EvidenceCandidate(d.dto(),d.ingredient(),db.ingredients(d.id()),evidence.paths()));
         }
         if(explain){
             require(matched,422,label+"未匹配当前药库目录，请核对诊断名称、编码和药库配置");
@@ -178,6 +187,7 @@ public class RxAssistant {
         Plan plan() { return new Plan(clinical.encounterId(),diagnosisId); }
     }
     public record Ranking(long drugId,@NotBlank String reason) {}
+    public record DiagnosisTerms(List<String> terms) {}
     public record AiReview(String decision,List<AiFinding> findings) {}
     public record AiFinding(List<String> drugs,@NotBlank String reason) {}
     public record Decision(long drugId,@NotBlank String assessment,String reviewPoints,
@@ -222,47 +232,104 @@ public class RxAssistant {
         var externalCodes=review.searchExternal(keyword);
         if(!externalCodes.isEmpty())db.byCodes(externalCodes).forEach(d->results.put(d.id(),d.dto()));
         db.search(keyword).forEach(d->results.put(d.id(),d.dto()));
+        // Generic-name + dosage form may not appear contiguously in a product name
+        // (e.g. 氯雷他定·商品名锭). Keep the requested form when widening the query.
+        if(results.isEmpty()){
+            var forms=Map.of("片",List.of("片","锭","錠"),"胶囊",List.of("胶囊","膠囊"),
+                    "洗剂",List.of("洗剂","洗劑"),"软膏",List.of("软膏","軟膏"));
+            for(var form:forms.entrySet()){
+                if(!keyword.endsWith(form.getKey()))continue;
+                var generic=keyword.substring(0,keyword.length()-form.getKey().length()).strip();
+                if(generic.length()<2)break;
+                db.search(generic).stream().filter(d->d.name().startsWith(generic)||d.ingredient().equalsIgnoreCase(generic))
+                        .filter(d->form.getValue().stream().anyMatch(x->d.name().contains(x)||d.specification().contains(x)))
+                        .forEach(d->results.put(d.id(),d.dto()));
+                break;
+            }
+        }
         return results.values().stream().limit(50).toList();
     }
 
     public List<Match> rank(CaseInput input) {
         var facts=context(input,List.of());
         var plan=input.plan();
-        review.supplement(workflow.diagnosis(plan.encounterId(),plan.diagnosisId()),Set.of());
-        var retrieved=retrieve(plan,true);
+        var dx=workflow.diagnosis(plan.encounterId(),plan.diagnosisId());
+        review.supplement(dx,Set.of());
+        var retrieved=retrieve(plan,false,true);
+        if(retrieved.isEmpty() && training!=null && !training.knowsName(dx.diagnosisName())
+                && db.candidates(dx.diagnosisCode()).stream().anyMatch(d->d.drugCode().startsWith("TW-"))
+                && db.diagnosisAlias(dx.diagnosisId())==null){
+            var suggestion=generate("为已确认诊断提出最多四个同义病名或常用别名，保留原诊断的范围。"
+                    +"不要输出相关症状或其他疾病。返回一个对象，对象仅含 terms 字符串数组。",
+                    Map.of("code",dx.diagnosisCode(),"diagnosis",dx.diagnosisName()),DiagnosisTerms[].class);
+            if(suggestion.size()==1 && suggestion.get(0).terms()!=null){
+                suggestion.get(0).terms().stream().limit(4).filter(Objects::nonNull).map(String::strip)
+                        .filter(term->!term.isEmpty() && term.length()<=128)
+                        .filter(term->training.matches(dx.diagnosisCode(),term)).findFirst()
+                        .ifPresent(term->db.rememberDiagnosisAlias(dx.diagnosisId(),term));
+            }
+        }
+        if(retrieved.isEmpty())retrieved=retrieve(plan,true,true);
         final var choices=retrieved.size()>12?retrieved.subList(0,12):retrieved;
-        var ranks=generate("按确诊、主诉、病史和证据原文，从给定候选中筛选一至三种互斥备选并排序。"
+        var pairs=new ArrayList<Map<String,Object>>();
+        for(int i=0;i<choices.size();i++)for(int j=i+1;j<choices.size();j++){
+            var a=choices.get(i).drug(); var b=choices.get(j).drug();
+            var result=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),List.of(pending(a),pending(b))));
+            pairs.add(Map.of("drugIds",List.of(a.drugId(),b.drugId()),"risk",result.risk(),"findings",result.findings()));
+        }
+        var ranks=generate("按确诊、主诉、病史和证据原文，提出针对本次病情拟共同使用的完整建议用药清单，不是互相替代的备选列表。可选一种、多种或无需用药。"
+                +"每种药必须有明确作用，避免治疗目的重复、同成分重复和已知相互作用；不需要用药时返回空数组。"
+                +"候选 paths 包含已知风险和资料缺失；不得推荐存在已知禁忌或过敏拦截的药品，不得把资料不足当成安全的证据。"
+                +"pairs 是两两组合的现有规则检查结果。避免已发现冲突的组合；UNKNOWN 表示资料不足，不代表安全或存在冲突。"
                 +"区分直接适应证、伴随症状或联合使用场景；有前提或否定的原文不得当作直接适应证。"
                 +"每项仅含 drugId 数字和 reason 中文短句，说明用途及局限。不输出剂量，不推断未查明的安全性。"
                 +"无适合项返回空数组。",
-                Map.of("case",context(input,choices),"source","本地证据预筛"),Ranking[].class);
+                Map.of("case",context(input,choices),"pairs",pairs,"source","本地证据预筛"),Ranking[].class);
         var seen=new java.util.HashSet<Long>();
-        return ranks.stream().map(r->{
+        var matches=ranks.stream().map(r->{
             require(seen.add(r.drugId()),502,"模型返回重复候选");
             var match=choices.stream().filter(d->d.drug().drugId()==r.drugId()).findFirst()
                 .orElseThrow(()->new RxFailure(502,"模型返回目录外药品"));
+            require(match.paths().stream().noneMatch(p->p.risk()==DrugRisk.BLOCK),422,"推荐中包含已发现明确风险的药品，请调整后重试");
             return new Match(match.drug(),r.reason());
         }).toList();
+        return matches;
     }
 
     public DraftReview compose(CaseInput input,String key) {
+        return compose(input,key,null,null);
+    }
+
+    public DraftReview recompose(CaseInput input,String key,long prescriptionId,int version) {
+        var existing=queries.detail(prescriptionId);
+        require(existing.encounterId().equals(input.clinical().encounterId())
+                && existing.diagnosisId().equals(input.diagnosisId()),422,"处方与当前诊断不匹配");
+        require(existing.status()==PrescriptionStatus.DRAFT && existing.version()==version,409,"草稿已变化，请刷新");
+        return compose(input,key,prescriptionId,version);
+    }
+
+    private DraftReview compose(CaseInput input,String key,Long prescriptionId,Integer version) {
         var plan=input.plan();
         var ids=input.drugIds();
         require(ids!=null&&!ids.isEmpty()&&ids.size()<=12,422,"请先获取推荐药品");
         access.read(plan.encounterId());
-        var previous=RxAccess.needed(access.receipts()).replay(access.doctor().userId(),"draftPrescription",key,plan,PrescriptionDTO.class);
-        if(previous.isPresent()) return new DraftReview(previous.get(),null,null);
-        var pool=retrieve(plan);
+        if(prescriptionId==null){
+            var previous=RxAccess.needed(access.receipts()).replay(access.doctor().userId(),"draftPrescription",key,plan,PrescriptionDTO.class);
+            if(previous.isPresent()) return new DraftReview(previous.get(),null,null);
+        }
+        var pool=retrieve(plan,false,true);
         var choices=ids.stream().distinct().map(id->pool.stream().filter(c->c.drug().drugId().equals(id))
                 .findFirst().orElseThrow(()->new RxFailure(422,"候选已变化，请重新推荐"))).toList();
         var ranges=labelRanges(input,choices);
+        var combination=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),
+                choices.stream().map(c->pending(c.drug())).toList()));
         var decisions=generate("""
             仅供虚构成人教学。结合确诊、症状、既往史、过敏史、当前用药、证据原文及审核路径，从候选中
-            起草一份个性化单药方案供医生审核。返回单元素 JSON 数组。drugId 为数字；assessment 用一句短中文
+            按医生选定的药品清单起草个性化处方方案，必须逐一返回所有选定药品，不得自行删减或增加。逐药返回 JSON 数组。drugId 为数字；assessment 用一句短中文
             说明选择依据；reviewPoints 只写这位患者实际需要留意的 1 至 2 条具体事项，总长不超过 80 个汉字，
             例如当前用药相互作用、特殊病情或产品使用限制。没有具体注意事项时 reviewPoints 返回空字符串。
             不要写规则通过、资料局限、用药建议性质、请医生核定等通用说明或防御性套话，不要重复 assessment。
-            无法选择药品时返回空数组。
+            combination 是对所有选定药品的组合预查结果。发现冲突或用法无法确定时说明问题，不自行删药，无法确定的字段填 null。
             ranges 含所选 drugId 时，用法必须遵循其中资料：dosage 取 doses 一项，route 原样，dailyCount 取
             counts 一项（0 表示仅单次），days 在 minDays 与 maxDays 内。单次使用 days=1，不安排额外剂次。
             ranges 不含所选 drugId 时，必须依据已训练的一般成人用药知识生成教学用法建议：按该药常见成人
@@ -274,18 +341,25 @@ public class RxAssistant {
             普通成人药品的空 ranges 示例：{"drugId":123,"assessment":"适合病情的原因","reviewPoints":"规则、
             相互作用、资料局限和医生核对要点","dosage":"10 mg","dailyCount":3,"route":"口服","days":5,
             "quantity":15}。这是字段类型示例，实际药品必须换成该药自己的常见成人用法。
-            """,java.util.Map.of("case",context(input,choices),"ranges",ranges),Decision[].class);
-        require(decisions.size()==1,502,"草稿需包含一项选择");
-        var decision=decisions.get(0);
-        var drug=choices.stream().map(EvidenceCandidate::drug).filter(d->d.drugId()==decision.drugId())
-                .findFirst().orElseThrow(()->new RxFailure(502,"模型选择超出推荐范围"));
-        var ref=ranges.get(decision.drugId());
-        var items=List.of(ref==null?aiResolve(drug,decision):ref.resolve(drug,decision));
+            """,Map.of("case",context(input,choices),"ranges",ranges,"combination",combination),Decision[].class);
+        var seen=new HashSet<Long>();
+        var items=new ArrayList<PrescriptionItemDTO>();
+        for(var decision:decisions){
+            require(seen.add(decision.drugId()),502,"模型返回重复药品");
+            var drug=choices.stream().map(EvidenceCandidate::drug).filter(d->d.drugId()==decision.drugId())
+                    .findFirst().orElseThrow(()->new RxFailure(502,"模型选择超出推荐范围"));
+            var ref=ranges.get(decision.drugId());
+            items.add(ref==null?aiResolve(drug,decision):ref.resolve(drug,decision));
+        }
+        require(seen.equals(new HashSet<>(ids)),502,"生成结果未包含全部选定药品，请重试或调整清单");
         var safety=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),items));
-        require(safety.risk()==DrugRisk.PASS,422,"草稿未通过用药复查");
-        var explanation=new Decision(decision.drugId(),decision.assessment(),decision.reviewPoints(),decision.dosage(),
-                decision.dailyCount(),decision.route(),decision.days(),decision.quantity());
-        return new DraftReview(workflow.draft(plan,items,key),explanation,ref);
+        require(safety.risk()!=DrugRisk.BLOCK && safety.risk()!=DrugRisk.WARNING,422,"药品组合尚未通过复查，请调整后重试："+String.join("；",safety.findings()));
+        var first=decisions.get(0);
+        var explanation=new Decision(first.drugId(),decisions.stream().map(Decision::assessment).distinct().reduce((a,b)->a+"；"+b).orElse(""),
+                decisions.stream().map(Decision::reviewPoints).filter(Objects::nonNull).filter(s->!s.isBlank()).distinct().reduce((a,b)->a+"；"+b).orElse(""),null,null,null,null,null);
+        var saved=prescriptionId==null?workflow.draft(plan,items,key):
+                workflow.edit(prescriptionId,new Edit(version,items));
+        return new DraftReview(saved,explanation,items.size()==1?ranges.get(first.drugId()):null);
     }
 
     private PrescriptionItemDTO aiResolve(DrugDTO drug,Decision d) {
@@ -320,27 +394,45 @@ public class RxAssistant {
         var diagnosis=workflow.diagnosis(rx.encounterId(),rx.diagnosisId());
         var profile=access.profile(access.read(rx.encounterId()));
         var rules=review.explain(diagnosis,profile,rx.items()).result();
-        if(rules.risk()==DrugRisk.PASS)return new AiReview("PASS",List.of());
-        if(rules.risk()==DrugRisk.BLOCK)return new AiReview("WARNING",List.of());
+        if(profile.allergies()==null || profile.currentMedications()==null ||
+                java.util.stream.Stream.concat(profile.allergies().stream(),profile.currentMedications().stream())
+                    .anyMatch(v->v==null || v.isBlank() || v.equalsIgnoreCase("unknown") || v.equals("未知"))) {
+            db.audit(id,version,"AI_UNKNOWN",json.valueToTree(Map.of("profile",profile,"findings",List.of())).toString());
+            return new AiReview("UNKNOWN",List.of());
+        }
         try {
+            var drugFacts=rx.items().stream().map(item->{
+                var drug=db.drug(item.drugId());
+                if(drug==null)return Map.<String,Object>of("drugId",item.drugId(),"name",item.drugName(),"ingredients",List.of());
+                return Map.<String,Object>of("drugId",drug.id(),"name",drug.name(),
+                        "ingredient",Objects.toString(drug.ingredient(),""),"ingredients",db.ingredients(drug.id()));
+            }).toList();
             var decisions=generate("""
-                    仅处理虚构教学病例。规则层对当前处方仍有不确定项，请结合已确认诊断、病史、过敏与当前用药、
-                    处方药品及证据路径，对规则无法确定的部分作补充审核。只返回一个元素的 JSON 数组：
-                    decision 为 PASS、WARNING 或 UNKNOWN，findings 为数组，每项只含 drugs 字符串数组和 reason 短句。
-                    能依据药品知识明确判断当前用药没有重要问题时返回 PASS 和空 findings；发现具体风险返回 WARNING，
-                    并在 findings 写涉及的处方药名和原因。无法可靠判断才返回 UNKNOWN。drugs 必须原样使用处方药名。
+                    仅处理虚构教学病例。结合已确认诊断、病史、过敏、当前用药和处方，分析药物相互作用和其他风险。只返回一个元素的 JSON 数组：
+                    decision 为 PASS、WARNING、BLOCK 或 UNKNOWN，findings 为数组，每项只含 drugs 字符串数组和 reason 短句。
+                    drugFacts 包含各处方药已知成分；结合患者过敏史、当前用药、已有证据与成分分析相互作用。
+                    本地组合规则未收录不代表有风险；不得编造药物相互作用或把资料缺失当作没有风险。
+                    结合已知药物知识和提供的资料，能判断未发现风险时返回 PASS 和空 findings；发现风险返回 WARNING，严重冲突返回 BLOCK，
+                    并在 findings 写涉及的处方药名和原因。资料不足或无法可靠判断返回 UNKNOWN。drugs 必须原样使用处方药名。
                     不输出资料不足、请医生核定等泛化说明。
                     """,Map.of("clinical",clinical,"diagnosis",diagnosis,"history",profile,"items",rx.items(),
-                    "ruleResult",rules,"labels",review.labels(diagnosis)),AiReview[].class);
+                    "drugFacts",drugFacts,"ruleResult",rules,"labels",review.labels(diagnosis)),AiReview[].class);
             require(decisions.size()==1,502,"AI 复核结果数量不正确");
             var result=decisions.get(0);
-            require(List.of("PASS","WARNING","UNKNOWN").contains(result.decision()),502,"AI 复核结论无效");
+            require(List.of("PASS","WARNING","BLOCK","UNKNOWN").contains(result.decision()),502,"AI 复核结论无效");
+            require(result.findings()!=null,502,"AI 复核缺少结果明细");
+            require(!"PASS".equals(result.decision()) || result.findings().isEmpty(),502,"AI 复核结论与明细矛盾");
+            require(!List.of("WARNING","BLOCK").contains(result.decision()) || !result.findings().isEmpty(),502,"AI 复核未说明风险");
             var findings="PASS".equals(result.decision())||result.findings()==null?
                     List.<AiFinding>of():result.findings();
             var checked=new AiReview(result.decision(),findings);
-            db.audit(id,version,"AI_"+checked.decision(),json.valueToTree(checked.findings()).toString());
+            var latest=queries.detail(id);
+            require(latest.status()==PrescriptionStatus.DRAFT && latest.version()==version,409,"处方已变化，请重新检查");
+            require(profile.equals(access.profile(access.read(rx.encounterId()))),409,"患者资料已变化，请重新检查");
+            db.audit(id,version,"AI_"+checked.decision(),json.valueToTree(Map.of("profile",profile,"findings",checked.findings())).toString());
             return checked;
         }catch(Exception e){
+            db.audit(id,version,"AI_UNKNOWN",json.valueToTree(Map.of("profile",profile,"findings",List.of())).toString());
             return new AiReview("UNKNOWN",List.of());
         }
     }

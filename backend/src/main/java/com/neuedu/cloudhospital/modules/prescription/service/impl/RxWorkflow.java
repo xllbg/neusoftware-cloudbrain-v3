@@ -163,13 +163,17 @@ public class RxWorkflow {
             require(rx.status()==PrescriptionStatus.DRAFT && rx.version()==req.version(),409,"草稿已变化");
             requireComplete(rx);
             var evidence=evidenceFor(rx);
-            var safety=evidence.result();
-              var aiResolved=safety.risk()==DrugRisk.UNKNOWN &&
-                      "AI_PASS".equals(db.latestAuditRisk(id,req.version()));
-              require(safety.risk()==DrugRisk.PASS||aiResolved,422,"复核未通过："+String.join("；",safety.findings()));
+            require("AI_PASS".equals(db.latestAuditRisk(id,req.version())),422,"请先对当前版本检查用药风险");
+            try {
+                var recorded=json.readTree(db.latestAuditFindings(id,req.version()));
+                var currentProfile=access.profile(access.read(rx.encounterId()));
+                require(recorded.path("profile").equals(json.valueToTree(currentProfile)),409,"患者健康资料已变化，请重新检查用药风险");
+            } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException ex) {
+                throw new RxFailure(422,"审核记录无效，请重新检查用药风险");
+            }
             var time=LocalDateTime.now(ZoneId.of("Asia/Shanghai")).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
             require(db.confirm(id,req.version(),time)==1,409,"草稿已变更");
-            db.audit(id,req.version(),"PASS",json.valueToTree(safety.findings()).toString());
+            db.audit(id,req.version(),"CONFIRMED",json.valueToTree(List.of()).toString());
             var saved=queries.detail(id);
             append("医生确认",saved,evidence);
             return saved;

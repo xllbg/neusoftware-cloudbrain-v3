@@ -86,7 +86,7 @@ body:has(.rx48){margin:0}
   .rx48 .add-tools{padding:5px 9px;margin:6px 0 2px}
   .rx48 .inputs{margin-top:2px}
 }
-.rx48 .summary .allergy b{display:inline-block;background:#fff2dc;color:#944909;border-radius:5px;padding:1px 8px}
+.rx48 .summary .allergy.has-allergy b{display:inline-block;background:#fff2dc;color:#944909;border-radius:5px;padding:1px 8px}
 .rx48 .choice{width:100%}
 .rx48 .assist,.rx48 .approve{display:block;margin:0 auto;width:min(210px,100%);padding:6px 16px}
 .rx48 .assist{margin-bottom:12px}

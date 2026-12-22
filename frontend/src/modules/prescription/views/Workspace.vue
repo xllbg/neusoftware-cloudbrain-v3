@@ -90,7 +90,7 @@ function editable(items:PrescriptionItemDTO[]){
   })
 }
 const dirty=computed(()=>!!order.value&&JSON.stringify(lines.value)!==JSON.stringify(editable(order.value.items)))
-const labels={BLOCK:'存在冲突',WARNING:'需要调整',UNKNOWN:'资料不足',PASS:'已有规则未发现风险'}
+const labels={BLOCK:'存在冲突',WARNING:'需要调整',UNKNOWN:'待核对',PASS:'AI 检查通过'}
 const fields=['dosage','frequency','route','duration','quantity'] as const
 const names={dosage:'单次用量',frequency:'频次',route:'途径',duration:'疗程',quantity:'总量'}
 const keys=new Map<string,string>()
@@ -185,6 +185,7 @@ function selectDx(value:string) {
 }
 const editDx=ref<number>()
 const manualOpen=ref(false)
+const suggestionsOpen=ref(true)
 const checkedDx=ref<number[]>([])
 const drafts=reactive<Record<number,{diagnosisName:string;diagnosisCode:string}>>({})
 function toggleDx(i:number,s:Suggestion){
@@ -219,7 +220,12 @@ function approve(){
   if(manualStarted.value)entries.push({...diagnosis})
   if(entries.some(x=>!x.diagnosisCode||!x.diagnosisName)){error.value='请补全编码和名称';return}
   const fresh=entries.filter((x,i)=>!dxList.value.some(d=>dxKey(d)===dxKey(x))&&entries.findIndex(y=>dxKey(y)===dxKey(x))===i)
-  if(!fresh.length){error.value='没有新增诊断';return}
+  if(!fresh.length){
+    if(entries.length && entries.every(x=>dxList.value.some(d=>dxKey(d)===dxKey(x)))){
+      suggestionsOpen.value=false;checkedDx.value=[];manualOpen.value=false
+    }else error.value='没有新增诊断'
+    return
+  }
   if(!window.confirm('确认以下诊断？\n'+fresh.map(x=>x.diagnosisName+' '+x.diagnosisCode).join('\n')))return
   run(async()=>{
     const added=[]
@@ -230,7 +236,9 @@ function approve(){
       added.push(dx)
     }
     selectDx(added[0].diagnosisId)
-    suggestions.value=[]
+    suggestionsOpen.value=false
+    checkedDx.value=[]
+    editDx.value=undefined
     manualOpen.value=false
     diagnosis.diagnosisCode='';diagnosis.diagnosisName=''
   })
@@ -304,18 +312,26 @@ async function symptomRank(code:string,name:string){
   if(!order.value)await rank()
 }
 const ready=computed(()=>!!(dxId.value&&info.chiefComplaint.trim()&&info.presentIllness.trim()))
-watch([info,dxId],()=>{candidates.value=[];decision.value=null;error.value=''},{deep:true})
+watch([info,dxId],()=>{candidates.value=[];decision.value=null;error.value='';check.value=undefined;aiReview.value=undefined},{deep:true})
 async function rank(){
+  if(dirty.value&&!windowConfirm())return
   phase.value='推荐中…'
   candidates.value=[]
-  try{candidates.value=await rx.rank({clinical:{...info},diagnosisId:dxId.value})}
+  try{
+    candidates.value=await rx.rank({clinical:{...info},diagnosisId:dxId.value})
+    selectedDrugs.value=candidates.value.map(candidate=>candidate.drug.drugId)
+  }
   finally{phase.value=''}
 }
 async function compose(){
-  const body={clinical:{...info},diagnosisId:dxId.value,drugIds:selectedDrugs.value.length?[...selectedDrugs.value]:candidates.value.map(c=>c.drug.drugId)}
+  if(!selectedDrugs.value.length)throw Error('请先选择建议清单中的药品')
+  const body={clinical:{...info},diagnosisId:dxId.value,drugIds:[...selectedDrugs.value]}
   phase.value='起草中…'
   try{
-    const result=await once(['ai-plan',body],k=>rx.compose(body,k))
+    if(dirty.value&&!windowConfirm())return
+    const current=editing.value?order.value:undefined
+    const result=await once(['ai-plan',body,current?.prescriptionId,current?.version],k=>current
+      ?rx.recompose(current.prescriptionId,current.version,body,k):rx.compose(body,k))
     replace(result.prescription)
     decision.value=result.decision
     usage.value=result.usage
@@ -346,14 +362,8 @@ function review(){
       current=await rx.edit(current.prescriptionId,current.version,lines.value)
       replace(current)
     }
-    check.value=await rx.check({...plan(),items:lines.value})
-    if(check.value.risk==='UNKNOWN'){
-      aiReview.value=await rx.aiReview(current.prescriptionId,current.version,info)
-      if(aiReview.value.decision==='PASS')check.value={risk:'PASS',findings:[]}
-      else if(aiReview.value.decision==='WARNING'){
-        check.value={risk:'WARNING',findings:aiReview.value.findings.map(x=>x.drugs.join('、')+'：'+x.reason)}
-      }
-    }
+    aiReview.value=await rx.aiReview(current.prescriptionId,current.version,info)
+    check.value={risk:aiReview.value.decision,findings:aiReview.value.findings.map(x=>x.drugs.join('、')+'：'+x.reason)}
     refresh.value++
   })
 }
@@ -367,7 +377,7 @@ function save(){
 
 <template>
 <div class="rx48">
-  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><h1>处方助手</h1><template v-if="training"><span class="lab-title">资料演练 · 仅限虚构病例</span><button class="next-case" :disabled="busy" @click="newCase">＋ 新病例</button></template></div></header>
+  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><h1>处方助手</h1><template v-if="training"><button class="next-case" :disabled="busy" @click="newCase">＋ 新病例</button></template></div></header>
   <main>
     <div v-if="error" role="alert" class="notice">{{error}} <button v-if="!visit" @click="load">重试</button></div>
     <div v-if="!visit && busy" class="card">正在读取就诊资料…</div>
@@ -376,7 +386,7 @@ function save(){
         <strong>{{patient?.name}}</strong>
         <span>就诊编号 <b>{{id}}</b></span>
         <span>病历号 <b>{{patient?.medicalRecordNo}}</b></span>
-        <span class="allergy">过敏史 <b>{{profile?.allergies?.join('、')??'待核对'}}{{profile?.allergies?.length===0?'无':''}}</b></span>
+        <span class="allergy" :class="{'has-allergy':!!profile?.allergies?.length}">过敏史 <b>{{profile?.allergies?.join('、')??'待核对'}}{{profile?.allergies?.length===0?'无':''}}</b></span>
         <span>当前用药 <b>{{profile?.currentMedications?.join('、')??'待核对'}}{{profile?.currentMedications?.length===0?'无':''}}</b></span>
         <em>{{active?'接诊中':visit.status==='WAITING'?'待接诊':'已结束'}}</em>
       </section>
@@ -391,8 +401,9 @@ function save(){
             <label>主诉<input ref="complaintField" v-model.trim="info.chiefComplaint" @input="suggestions=[]"></label>
             <label>现病史<textarea ref="illnessField" v-model.trim="info.presentIllness" @input="suggestions=[]"></textarea></label>
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
-            <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=distinctSuggestions(await rx.suggest(info));if(!suggestions.length) empty('暂无建议')})">AI 辅助诊断</button>
-            <div v-for="(s,i) in suggestions" :key="i" class="dx-pick">
+            <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=distinctSuggestions(await rx.suggest(info));suggestionsOpen=true;if(!suggestions.length) empty('暂无建议')})">AI 辅助诊断</button>
+            <button v-if="suggestions.length&&!suggestionsOpen" type="button" class="manual-title" @click="suggestionsOpen=true">查看诊断建议</button>
+            <div v-for="(s,i) in (suggestionsOpen?suggestions:[])" :key="i" class="dx-pick">
               <div class="dx-top">
                 <label><input type="checkbox" :checked="checkedDx.includes(i)" @change="toggleDx(i,s)">
                   <b>{{checkedDx.includes(i)?drafts[i].diagnosisName:s.diagnosisName}}
@@ -430,10 +441,10 @@ function save(){
           </h2>
           <div class="actions toolbar">
             <button v-for="o in orders" :key="o.prescriptionId" :class="{selected:o.prescriptionId===order?.prescriptionId}" @click="(!dirty||!order||windowConfirm())&&choose(o)">处方 {{o.prescriptionId}}</button>
-            <div class="tools" v-if="active&&!editing">
+            <div class="tools" v-if="active">
               <button :disabled="!dxId" @click="ready?run(rank):focusClinical()">{{phase==='推荐中…'?phase:'AI 推荐药品'}}</button>
               <button :disabled="!dxId" @click="selectedDrugs.length?run(manualDraft):drugField?.focus()">手动开方</button>
-              <button class="primary" :disabled="!ready||!candidates.length" @click="run(compose)">{{phase==='起草中…'?phase:'AI 生成处方草稿'}}</button>
+              <button class="primary" :disabled="!ready||!selectedDrugs.length" @click="run(compose)">{{phase==='起草中…'?phase:'AI 生成处方草稿'}}</button>
             </div>
           </div>
           <div v-if="active&&dxId" class="add-tools">
@@ -448,7 +459,7 @@ function save(){
             <div class="drug-pick"><label><input type="checkbox" v-model="selectedDrugs" :value="c.drug.drugId">{{i+1}}　{{c.drug.name}}</label>
             <button @click="rejectDrug(c.drug.drugId)">驳回</button></div><div>{{c.reason}}</div>
           </div>
-          <p v-if="candidates.length" class="pick-note">{{selectedDrugs.length?'已选 '+selectedDrugs.length+' 种 · 手动开方全部加入，AI 从勾选项中选一种':'未勾选时 AI 从剩余候选中选一种'}}</p>
+          <p v-if="candidates.length" class="pick-note">{{selectedDrugs.length?'建议用药清单 · 已选 '+selectedDrugs.length+' 种':'建议用药清单 · 请至少选择一种药品'}}</p>
           <div v-if="decision&&!dirty" class="hint"><b>方案依据　</b>{{decision.assessment}}<template v-if="decision.reviewPoints"><br><b>注意事项　</b>{{decision.reviewPoints}}</template></div>
           <div v-if="!order&&!candidates.length" class="sheet">
             <table><thead><tr><th>序号</th><th>药品与规格</th><th>用法用量</th><th>总量</th></tr></thead></table>
@@ -503,7 +514,7 @@ function save(){
               <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':graphRisk==='PASS'?'初筛未发现风险':graphRisk?labels[graphRisk]:'待检查'}}</span></div>
               <div v-else class="notice" :class="{pass:check.risk==='PASS'}" role="status">
                 <strong>{{labels[check.risk]}}</strong><span v-if="check.findings.length"> · {{check.findings.length}} 项需核对</span>
-                <div v-if="!graphRisk" v-for="note in check.findings" :key="note">{{note}}</div>
+                <div v-for="note in check.findings" :key="note">{{note}}</div>
               </div>
               <div class="actions end">
                 <button @click="review">{{dirty?'保存修改并复查':'检查用药风险'}}</button>

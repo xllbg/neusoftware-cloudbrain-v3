@@ -2,6 +2,7 @@
 import {computed,ref} from 'vue'
 import type {PrescriptionDTO, PrescriptionItemDTO} from '../../../types/shared'
 import {rx,type Revision} from '../api/rx'
+import {showEvidencePath} from './evidenceDisplay'
 
 const props=defineProps<{order:PrescriptionDTO;dirty:boolean}>()
 const panel=ref<HTMLDialogElement>()
@@ -26,7 +27,7 @@ function changes(before:PrescriptionItemDTO[],after:PrescriptionItemDTO[]){
   return diff.length?diff:['药品明细未变更']
 }
 function risks(revision?:Revision){
-  return revision?.evidence.paths.filter(p=>p.risk!=='PASS').map(p=>
+  return revision?.evidence.paths.filter(p=>p.risk!=='PASS'&&showEvidencePath(p)).map(p=>
     labels[p.risk]+' · '+(p.nodes[1]==='同方药品'?[p.nodes[0],p.nodes[2]].join('、'):p.nodes[0])+' · '+p.reason
   )??[]
 }
@@ -68,7 +69,7 @@ async function open(){
         <div v-for="(line,i) in changes(previous.prescription.items,current.prescription.items)" :key="i">{{line}}</div>
       </div>
       <h3 v-else>第 {{current.prescription.version}} 版 · {{current.action}}</h3>
-      <h3>保存时的审核结果　<span v-if="previous">{{labels[previous.evidence.risk]}} → </span>{{labels[current.evidence.risk]}}</h3>
+      <h3 v-if="resolved.length||risks(current).length">规则提示</h3>
       <div class="removed" v-for="(line,i) in resolved" :key="'old'+i">本版不再触发　{{line}}</div>
       <div class="finding" v-for="(line,i) in risks(current)" :key="i">{{line}}</div>
       <details :open="!previous">

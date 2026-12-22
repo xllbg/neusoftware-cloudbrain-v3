@@ -89,6 +89,13 @@ public class PrescriptionController {
         return ok(assistant.compose(body,key));
     }
 
+    record Recompose(@Positive int version,@Valid @NotNull RxAssistant.CaseInput input) {}
+    @PostMapping("/{id}/ai-plan")
+    ApiResponse<?> recompose(@PathVariable @Positive long id,@Valid @RequestBody Recompose body,
+            @RequestHeader("Idempotency-Key") @NotBlank String key) {
+        return ok(assistant.recompose(body.input(),key,id,body.version()));
+    }
+
     @PostMapping("/drug-recommendations")
     ApiResponse<?> recommend(@Valid @RequestBody Plan body) { return ok(assistant.recommend(body)); }
 
