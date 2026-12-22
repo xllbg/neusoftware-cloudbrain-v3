@@ -247,6 +247,19 @@ class RxDatabaseTest {
                 initial.prescriptionId(),initial.version())).status);
     }
 
+    @Test void editAcceptsIntegerQuantityWithoutDecimalPadding() throws Exception {
+        mvc=MockMvcBuilders.standaloneSetup(controller)
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(json)).build();
+        db.cacheProduct("TEST-INTEGER-QTY","模拟药物","模拟规格","片","模拟成分","教学来源");
+        var drug=db.exact("TEST-INTEGER-QTY").get(0);
+        var item=new PrescriptionItemDTO(drug.id(),drug.name(),"1 片","每日 1 次","口服","7 天",BigDecimal.ONE,drug.unit());
+        var draft=workflow.draft(new Plan(601L,dx),List.of(item),"integer-quantity");
+        var row=Map.of("drugId",Long.toString(drug.id()),"drugName",drug.name(),"dosage","1 片",
+                "frequency","每日 1 次","route","口服","duration","7 天","quantity","7","unit",drug.unit());
+        var saved=request(put("/api/v1/prescriptions/"+draft.prescriptionId()),Map.of("version",1,"items",List.of(row)));
+        assertEquals(0,new BigDecimal(saved.path("items").get(0).path("quantity").asText()).compareTo(new BigDecimal("7")));
+    }
+
     @Test void searchesGenericNameAndTabletFormAcrossProductNames() {
         db.cacheProduct("TEST-SEARCH-LORA","氯雷他定·虚构商品锭","锭剂","片","氯雷他定","教学来源");
         db.cacheProduct("TEST-SEARCH-DESLORA","地氯雷他定·虚构商品锭","锭剂","片","地氯雷他定","教学来源");
@@ -286,7 +299,7 @@ class RxDatabaseTest {
         assertEquals("UNKNOWN",assistant.aiReview(draft.prescriptionId(),1,clinical).decision());
         assertThrows(RxFailure.class,()->workflow.confirm(draft.prescriptionId(),new Confirm(1,true),"unknown-review"));
         when(model.call(anyString())).thenReturn("[{\"decision\":\"PASS\",\"findings\":[{\"drugs\":[\"模拟审核药\"],\"reason\":\"存在冲突\"}]}]");
-        assertEquals("UNKNOWN",assistant.aiReview(draft.prescriptionId(),1,clinical).decision());
+        assertEquals(502,assertThrows(RxFailure.class,()->assistant.aiReview(draft.prescriptionId(),1,clinical)).status);
         assertThrows(RxFailure.class,()->workflow.confirm(draft.prescriptionId(),new Confirm(1,true),"contradictory-review"));
         when(model.call(anyString())).thenReturn("[{\"decision\":\"PASS\",\"findings\":[]}]");
         assertEquals("PASS",assistant.aiReview(draft.prescriptionId(),1,clinical).decision());
@@ -297,6 +310,38 @@ class RxDatabaseTest {
         assertThrows(RxFailure.class,()->workflow.confirm(changed.prescriptionId(),new Confirm(2,true),"old-profile"));
         assertEquals("PASS",assistant.aiReview(changed.prescriptionId(),2,clinical).decision());
         assertEquals(PrescriptionStatus.CONFIRMED,workflow.confirm(changed.prescriptionId(),new Confirm(2,true),"approved").status());
+    }
+
+    @Test void aiFailureAndTimeoutReturnErrorsAndInvalidatePriorPass() throws Exception {
+        mvc=MockMvcBuilders.standaloneSetup(controller)
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(json)).build();
+        db.cacheProduct("TEST-AI-ERROR","模拟用药","模拟规格","片","模拟成分","教学来源");
+        var drug=db.exact("TEST-AI-ERROR").get(0);
+        var line=new PrescriptionItemDTO(drug.id(),drug.name(),"1 片","每日 1 次","口服","1 天",BigDecimal.ONE,drug.unit());
+        var draft=workflow.draft(new Plan(601L,dx),List.of(line),"failure-draft");
+        var clinical=new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,"模拟检查",null);
+        when(model.call(anyString())).thenReturn("[{\"decision\":\"PASS\",\"findings\":[]}]");
+        assertEquals("PASS",assistant.aiReview(draft.prescriptionId(),1,clinical).decision());
+        var body=Map.of("version",1,"clinical",Map.of("encounterId","601","chiefComplaint","模拟主诉","presentIllness","模拟病史"));
+        reset(model);
+        when(model.call(anyString())).thenThrow(new RuntimeException(new java.net.SocketTimeoutException("timeout")));
+        var timeout=mvc.perform(post("/api/v1/prescriptions/"+draft.prescriptionId()+"/ai-review")
+                .contentType("application/json").content(json.writeValueAsBytes(body))).andReturn().getResponse();
+        assertEquals(504,timeout.getStatus());
+        assertEquals(60004,json.readTree(timeout.getContentAsByteArray()).path("code").asInt());
+        assertEquals("AI_ERROR",db.latestAuditRisk(draft.prescriptionId(),1));
+        assertThrows(RxFailure.class,()->workflow.confirm(draft.prescriptionId(),new Confirm(1,true),"failed-check"));
+        reset(model);
+        when(model.call(anyString())).thenThrow(new RuntimeException("model unavailable"));
+        var failure=mvc.perform(post("/api/v1/prescriptions/"+draft.prescriptionId()+"/ai-review")
+                .contentType("application/json").content(json.writeValueAsBytes(body))).andReturn().getResponse();
+        assertEquals(502,failure.getStatus());
+        assertEquals(60002,json.readTree(failure.getContentAsByteArray()).path("code").asInt());
+        assertEquals("AI_ERROR",db.latestAuditRisk(draft.prescriptionId(),1));
+        assertEquals(502,assertThrows(RxFailure.class,()->assistant.suggest(clinical)).status);
+        reset(model);
+        when(model.call(anyString())).thenThrow(new RuntimeException(new java.net.http.HttpTimeoutException("timeout")));
+        assertEquals(504,assertThrows(RxFailure.class,()->assistant.suggest(clinical)).status);
     }
 
     @Test @EnabledIfEnvironmentVariable(named="RX_REAL_AI",matches="true")

@@ -152,7 +152,7 @@ const findings=computed(()=>warnings.value.map(p=>({
        @keydown.home.prevent="customHeight=undefined"></div>
   <div class="graph-head">
     <h2>用药关系图</h2>
-    <span v-if="trace" :class="overallRisk">{{warnings.length?warnings.length+' 项待核对':aiReview?.decision==='PASS'?'AI 检查通过':'关系展示'}}</span>
+    <span v-if="trace" :class="overallRisk">{{warnings.length?warnings.length+' 项待核对':aiReview?.decision==='PASS'?'AI 检查通过':aiReview?.decision==='UNKNOWN'?'待核对':'关系展示'}}</span>
     <div class="controls">
       <template v-if="paths.length && !folded">
         <div class="switch">

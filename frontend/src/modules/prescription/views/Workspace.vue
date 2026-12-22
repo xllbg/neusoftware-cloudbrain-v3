@@ -42,6 +42,15 @@ async function lookupSpecification(item:PrescriptionItemDTO){
 const expanded=ref<string>()
 const quantityPattern=/^\d{1,9}(\.\d{1,3})?$/
 const validQuantity=(value:string)=>quantityPattern.test(value)&&Number(value)>0
+function normalizeQuantity(value:string){
+  let text=value.trim().replace(/[０-９]/g,c=>String(c.charCodeAt(0)-0xff10)).replace(/．/g,'.')
+  if(text.startsWith('.'))text='0'+text
+  if(!/^\d{1,9}(\.\d{0,3})?$/.test(text))return text
+  const [integer,fraction='']=text.split('.')
+  const whole=integer.replace(/^0+(?=\d)/,'')
+  const decimal=fraction.replace(/0+$/,'')
+  return decimal?whole+'.'+decimal:whole
+}
 const manualTotals=new WeakSet<PrescriptionItemDTO>()
 function updateUsage(row:PrescriptionItemDTO,field:string){
   check.value=undefined
@@ -73,6 +82,7 @@ const totals=computed(()=>{
 const graph=ref<InstanceType<typeof RiskGraph>>()
 const focusName=ref('')
 const refresh=ref(0)
+const checking=ref(false), checkFailed=ref(false)
 const graphRisk=ref<Check['risk']>()
 function locate(name:string){
   focusName.value=name
@@ -86,12 +96,13 @@ function editable(items:PrescriptionItemDTO[]){
     const row={...item}
     if(fields.some(f=>row[f]==='待医生核定'))row.quantity=''
     for(const f of fields)if(row[f]==='待医生核定')row[f]=''
+    row.quantity=normalizeQuantity(row.quantity)
     return row
   })
 }
 const dirty=computed(()=>!!order.value&&JSON.stringify(lines.value)!==JSON.stringify(editable(order.value.items)))
 const labels={BLOCK:'存在冲突',WARNING:'需要调整',UNKNOWN:'待核对',PASS:'AI 检查通过'}
-const fields=['dosage','frequency','route','duration','quantity'] as const
+const fields=['route','dosage','frequency','duration','quantity'] as const
 const names={dosage:'单次用量',frequency:'频次',route:'途径',duration:'疗程',quantity:'总量'}
 const keys=new Map<string,string>()
 function empty(message:string) { error.value=message }
@@ -115,6 +126,7 @@ function choose(o?:PrescriptionDTO){
   usage.value=undefined
   decision.value=null
   aiReview.value=undefined
+  checkFailed.value=false
   if(o && o.encounterId!==id) throw Error('处方与就诊不匹配')
   candidates.value=[]
   expanded.value=undefined
@@ -265,14 +277,22 @@ const phase=ref('')
 const usage=ref<import('../api/rx').Usage>()
 const aiReview=ref<AiReview>()
 function suggestionsFor(row:PrescriptionItemDTO,field:string){
-  const ref=usage.value
-  if(!ref||row.drugId!==order.value?.items[0]?.drugId)return []
-  if(field==='dosage')return ref.doses
-  if(field==='frequency')return ref.counts.map(n=>n===0?'仅一次':'每日 '+n+' 次')
-  if(field==='route')return [ref.route]
-  if(field==='duration')return ref.counts[0]===0?['本次发作']:
-    Array.from({length:ref.maxDays-ref.minDays+1},(_,i)=>(ref.minDays+i)+' 天')
-  return []
+  const reference=usage.value&&row.drugId===order.value?.items[0]?.drugId?usage.value:undefined
+  const common:Record<string,string[]>={
+    dosage:['片','粒'].includes(row.unit)?['0.5','1','2'].map(n=>n+' '+row.unit):[],
+    frequency:['每日 1 次','每日 2 次','每日 3 次','仅一次','按需'],
+    route:['口服','外用','滴眼','滴耳','鼻用','吸入'],
+    duration:['3 天','5 天','7 天','10 天','14 天'],
+  }
+  let sourced:string[]=[]
+  if(reference){
+    if(field==='dosage')sourced=reference.doses
+    if(field==='frequency')sourced=reference.counts.map(n=>n===0?'仅一次':'每日 '+n+' 次')
+    if(field==='route')sourced=[reference.route]
+    if(field==='duration')sourced=reference.counts[0]===0?['本次发作']:
+      Array.from({length:reference.maxDays-reference.minDays+1},(_,i)=>(reference.minDays+i)+' 天')
+  }
+  return [...new Set([...sourced,...(common[field]??[])])]
 }
 const decision=ref<import('../api/rx').Review|null>(null)
 const dxName=computed(()=>dxList.value.find(d=>d.diagnosisId===dxId.value)?.diagnosisName)
@@ -352,21 +372,35 @@ function review(){
     let current=order.value!
     check.value=undefined
     aiReview.value=undefined
+    checkFailed.value=false
     if(!lines.value.length)throw Error('请至少保留一个药品条目')
-    const invalid=lines.value.find(i=>fields.some(f=>!i[f].trim())||!validQuantity(i.quantity))
-    if(invalid){
-      expanded.value=invalid.drugId
-      throw Error('请补齐用药信息，总量必须为正数且最多三位小数')
+    for(const line of lines.value){
+      line.quantity=normalizeQuantity(line.quantity)
+      const missing=fields.find(f=>!line[f].trim())
+      if(missing){expanded.value=line.drugId;throw Error('请填写「'+line.drugName+'」的'+names[missing])}
+      if(!validQuantity(line.quantity)){
+        expanded.value=line.drugId
+        throw Error('「'+line.drugName+'」的总量须大于 0，可直接输入整数或最多三位小数')
+      }
     }
-    if(dirty.value){
-      current=await rx.edit(current.prescriptionId,current.version,lines.value)
-      replace(current)
-    }
-    aiReview.value=await rx.aiReview(current.prescriptionId,current.version,info)
-    check.value={risk:aiReview.value.decision,findings:aiReview.value.findings.map(x=>x.drugs.join('、')+'：'+x.reason)}
-    refresh.value++
+    checking.value=true
+    try{
+      if(dirty.value){
+        current=await rx.edit(current.prescriptionId,current.version,lines.value)
+        replace(current)
+      }
+      aiReview.value=await rx.aiReview(current.prescriptionId,current.version,info)
+      check.value={risk:aiReview.value.decision,findings:aiReview.value.findings.map(x=>x.drugs.join('、')+'：'+x.reason)}
+      refresh.value++
+    }catch(e){checkFailed.value=true;throw e}
+    finally{checking.value=false}
   })
 }
+// Findings with a matched prescription drug are explained alongside the graph;
+// keep unmatched findings here so that no warning is lost.
+const unmatchedFindings=computed(()=>aiReview.value?.findings
+  .filter(f=>!f.drugs.some(name=>lines.value.some(line=>line.drugName===name)))
+  .map(f=>[f.drugs.join('、'),f.reason].filter(Boolean).join('：'))??[])
 const incomplete=computed(()=>!lines.value.length||lines.value.some(i=>!validQuantity(i.quantity)||[i.dosage,i.frequency,i.route,i.duration].some(v=>!v?.trim()||v.includes('待医生核定'))))
 function save(){
   const o=order.value
@@ -490,8 +524,9 @@ function save(){
                     <td colspan="5" class="editor">
                       <div class="inputs">
                         <label v-for="f in fields" :key="f">{{names[f]}}{{f==='quantity'?'（'+line.unit+'）':''}}
-                          <input v-model.trim="line[f]" :list="suggestionsFor(line,f).length?'ref-'+f:f==='frequency'||f==='route'?'usage-'+f:undefined"
-                            @input="updateUsage(line,f)">
+                          <input v-model.trim="line[f]" :list="suggestionsFor(line,f).length?'ref-'+f:undefined"
+                            :inputmode="f==='quantity'?'decimal':undefined" @input="updateUsage(line,f)"
+                            @blur="f==='quantity'&&(line.quantity=normalizeQuantity(line.quantity))">
                           <datalist v-if="suggestionsFor(line,f).length" :id="'ref-'+f">
                             <option v-for="v in suggestionsFor(line,f)" :key="v" :value="v"/>
                           </datalist>
@@ -503,8 +538,6 @@ function save(){
               </table>
               <p v-if="!lines.length">暂无药品</p>
             </div>
-            <datalist id="usage-frequency"><option v-for="v in ['每日 1 次','每日 2 次','每日 3 次','按需']" :key="v">{{v}}</option></datalist>
-            <datalist id="usage-route"><option>口服</option><option>外用</option><option>滴眼</option><option>鼻用</option></datalist>
             <p class="pick-note" v-if="training&&decision&&!dirty">AI 用法建议</p>
             <div class="totals"><span>合计 <strong>{{lines.length}}</strong> 种药品</span><b>{{training&&incomplete?'用量待核定':totals}}</b></div>
             <p v-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
@@ -514,7 +547,7 @@ function save(){
               <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':graphRisk==='PASS'?'初筛未发现风险':graphRisk?labels[graphRisk]:'待检查'}}</span></div>
               <div v-else class="notice" :class="{pass:check.risk==='PASS'}" role="status">
                 <strong>{{labels[check.risk]}}</strong><span v-if="check.findings.length"> · {{check.findings.length}} 项需核对</span>
-                <div v-for="note in check.findings" :key="note">{{note}}</div>
+                <div v-for="note in unmatchedFindings" :key="note">{{note}}</div>
               </div>
               <div class="actions end">
                 <button @click="review">{{dirty?'保存修改并复查':'检查用药风险'}}</button>
@@ -523,7 +556,10 @@ function save(){
           </footer>
         </section>
       </div>
-      <RiskGraph v-if="order&&patient" ref="graph" :order="order" :patient="patient.name" :lines="lines" :ai-review="!dirty?aiReview:undefined"
+      <section v-if="order&&patient&&(checking||checkFailed)" class="card before-graph" role="status">
+        <h2>用药关系图</h2><p>{{checking?'正在检查用药风险…':'用药风险检查未完成，请重试。'}}</p>
+      </section>
+      <RiskGraph v-if="order&&patient" v-show="!checking&&!checkFailed" ref="graph" :order="order" :patient="patient.name" :lines="lines" :ai-review="!dirty?aiReview:undefined"
         :dirty="dirty" :refresh="refresh" :diagnosis="dxList.find(d=>d.diagnosisId===order?.diagnosisId)?.diagnosisName||'本次诊断'"
         @locate="locate" @summary="graphRisk=$event"/>
       <section v-else-if="patient" class="card before-graph">
